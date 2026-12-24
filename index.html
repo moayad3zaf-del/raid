@@ -1658,7 +1658,7 @@ html #mapOverlay .card{max-height:94%;overflow-y:auto;touch-action:pan-y;width:m
 <div id="byeScreen" class="scr hidden"><h2>BASE RAID</h2><div>تم حفظ لعبتك. أغلق الصفحة من زر ✕</div><button id="byeBack">رجوع إلى اللعبة</button></div>
 <div id="editBar" class="hidden"><span id="editName">اسحب أي زر، أو اضغطه لتغيير حجمه</span>
   <div><button id="eMinus">−</button><button id="ePlus">+</button><button id="eReset">الأصلي</button><button id="eSet">إعدادات</button><button id="eDone">تم</button></div></div>
-<div id="intro"><canvas></canvas><div class="tap" style="position:absolute;bottom:14px;left:50%;transform:translateX(-50%);font:900 16px Cairo,system-ui;color:#1d2414;background:#e7c86a;border-radius:20px;padding:7px 20px;white-space:nowrap"></div><button>تخطي ⏭</button></div>
+<div id="intro" style="display:none"><canvas></canvas><div class="tap" style="position:absolute;bottom:14px;left:50%;transform:translateX(-50%);font:900 16px Cairo,system-ui;color:#1d2414;background:#e7c86a;border-radius:20px;padding:7px 20px;white-space:nowrap"></div><button>تخطي ⏭</button></div>
 <div id="endOverlay" class="overlay hidden">
   <div class="card">
     <h1 id="endTitle">انتصرت!</h1>
@@ -6469,8 +6469,6 @@ three/build/three.module.js:
 <script src="data/air.js"></script>
 <script src="data/texdata.js"></script>
 <script src="data/geo.js"></script>
-<script src="data/intro_frames.js"></script>
-<script src="data/intro_sound.js"></script>
 <script src="data/film_frames.js"></script>
 <script src="data/film_sound.js"></script>
 <script src="data/real_soldier.js"></script>
@@ -18219,7 +18217,7 @@ var shadowTick = 0;
 renderer.shadowMap.autoUpdate = false;
 applyLayout();
 setLang(UI.lang);
-playIntro();
+setTimeout(openHome, 0);
 
 /* ================= commander view (top-down) ================= */
 var RTS = { on:true, x:0, z:20, h:30, sel:'all', sig:'', t:0, ptr:{}, points:[], smoke:0 };
@@ -20055,10 +20053,14 @@ addX($('choiceCard'), function(){ var done = choiceDone; hideChoice(); G.paused 
 var DUEL = (function(){
   var on = false, state = 'off', DS = null, dcam = null, dsun = null, boxes = [], rounds = [], teams = [], me = null, foe = null;
   var ui = null, el = {}, last = 0, tNow = 0, pace = 0, paceN = 0, slow = false, vs = 'bot';
-  var BX = 46, BZ = 94, HQZ = 72, CAPR = 9, CAPT = 14, NS = 6;
+  var BX = 46, BZ = 94, HQZ = 72, CAPR = 9, CAPT = 14, NS = 10, MEN = 100, TOP = 4.2, VER = 4, HOLD = 150;
   var N_CAR = NS + 1, N_HELI = NS + 2, N_TW = NS + 3, NU = NS + 5;
-  var C = { yaw:0, pitch:0.12, zoom:0, shake:0 };
-  var I = { jx:0, jy:0, joy:null, look:null, lx:0, ly:0, fire:false, up:false, down:false, aim:false, keys:{} };
+  /* two garrison buildings on each side: solid below, an open roof with a parapet above */
+  var BLD = []; [1,-1].forEach(function(k){ [-27,27].forEach(function(x){ BLD.push({ k:k, x:x*k, z:66*k, dx:x*k, dz:71*k }); }); });
+  var SLOT = [[-3.4,-2.6],[-1.1,-2.6],[1.2,-2.6],[3.5,-2.6],[3.6,0.6]];
+  function bldOf(t, i){ return BLD[(t.k > 0 ? 0 : 2) + (i%2)]; }
+  var C = { yaw:0, pitch:0.12, zoom:0, shake:0, step:0 }, V = { bob:0, sx:0, sy:0, ly:0, lp:0 };
+  var I = { jx:0, jy:0, run:false, ready:false, jog:false, duck:false, two:null, joy:null, look:null, lx:0, ly:0, fire:false, up:false, down:false, aim:false, keys:{} };
   var W = { mag:30, rl:0, cd:0, nade:4, rk:0, jet:0, respawn:0, calm:0 };
   var fx = [], flying = [], strikes = [], seq = 0, exList = [], capSnd = 0;
   var net = { room:null, tried:false, me:null, op:null, want:false, round:0, buf:[], off:null, seen:null, exSeen:0, lastT:0, lastAt:0, sendAt:0, un:null };
@@ -20066,31 +20068,167 @@ var DUEL = (function(){
   function angD(a, b){ var d = a - b; return Math.atan2(Math.sin(d), Math.cos(d)); }
   function T(s){ return s; }
 
-  /* ---------- world: everything is mirrored through the middle, so both sides are equal ---------- */
-  function solid(x, z, w, d, h){ boxes.push({ x1:x-w/2, x2:x+w/2, z1:z-d/2, z2:z+d/2, h:h }); }
+  /* ---------- the four maps. Everything is mirrored through the middle (x,z -> -x,-z), so both sides are equal ---------- */
+  /* houses: x, z, side the door looks at (0 +z, 1 +x, 2 -z, 3 -x), look, two floors.  trees: x, z, kind, height */
+  var MAPS = [
+    { name:'بلدة الصحراء', sub:'بيوت طينية ونخيل وشارعان متقاطعان', bio:'desert', fog:[0xdccba6,90,300], sun:[0xfff0c8,2.3], hemi:[0xffedc9,0x8a7350,1.0],
+      tex:['sand','road','sidewalk'], size:[9,5,6], tint:[0xf2dfbd,0xb8ae9c,0xd9ccb0], wall:['stonewall',4,0xe2cfa8], conc:0xd8cbae, grass:null,
+      roads:[{ w:8, k:0, dash:1, p:[[0,64],[0,0]] },{ w:7, k:0, dash:1, p:[[46,0],[-46,0]] },{ w:4, k:2, p:[[4,42],[-10,42],[-28,30],[-26,6],[-26,0]] },{ w:4, k:2, p:[[4,24],[22,25],[40,22]] }],
+      houses:[[-17,36,1,0,0],[19,37,3,1,1],[-35,18,1,1,0],[14,14,3,0,1],[34,12,2,2,0]],
+      bags:[[-7,46],[7,27],[-8,20],[25,21],[-22,26],[-6,7]], cars:[[-12,25,0x7a2f22,0],[10,46,0x3d5566,1],[29,46,0x8a8578,0]], crates:[[12,74],[13.4,74.4],[-9,62],[-28,46],[5.5,18]],
+      trees:[[-37,90,'palm',7],[-13.5,14,'palm',6],[29,35,'palm',8],[-36,42,'palm',7],[40,24,'palm',6],[-43,8,'palm',8],[43,48,'palm',7],[-43,30,'palm',6],[12,51,'palm',7],[22,10,'palm',7]], wood:['palm',14] },
+    { name:'القرية الخضراء', sub:'عشب وأشجار عالية وطريق متعرّج', bio:'green', fog:[0xb9cbc6,80,290], sun:[0xfff2d6,2.5], hemi:[0xdfeaff,0x59683c,0.95],
+      tex:['lawn','road','dirt'], size:[5,5,4], tint:[0xd8e6b4,0xb4b4b0,0xd9c3a4], wall:['brickwhite',4,0xf0eee6], conc:0xcfcfc6, grass:['#6f8f45','#566f35','#8fa65a',1],
+      roads:[{ w:7, k:0, dash:1, p:[[0,64],[0,54],[13,44],[16,34],[14,24],[4,12],[0,0]] },{ w:3.4, k:2, p:[[14,38],[0,36],[-12,38],[-28,30],[-24,20],[-14,18]] },{ w:3.4, k:2, p:[[12,20],[24,24],[30,24],[38,18]] }],
+      houses:[[-18,44,1,3,1],[29,38,3,4,0],[-15,17,1,4,0],[31,14,0,3,1],[-36,28,1,5,0]],
+      bags:[[-6,48],[6,28],[-6,28],[22,28],[-6,8],[14,8]], cars:[[-7,40,0x2f4f6a,0],[23,46,0x8d2b22,1],[-29,14,0xc9c4b4,1]], crates:[[12,74],[13.4,74.4],[-9,62],[-28,37],[24,20]],
+      trees:[[-37,90,'oak',16],[-28,52,'oak',17],[5,45,'ash',19],[22,31,'oak2',14],[38,48,'ash',20],[41,28,'oak',16],[42,5,'oak2',13],[21,8,'ash',18],[-6,20,'oak2',14],[-26,8,'oak',17],[-42,14,'ash',20],[-42,42,'oak',15],[-26,24,'oak2',12],[8,34,'oak2',13]], wood:['oakF','oakF',34] },
+    { name:'غابة الثلج', sub:'صنوبر عالٍ وطريق ينقسم حول الغابة', bio:'snow', fog:[0xcdd8e2,60,230], sun:[0xeaf0ff,2.0], hemi:[0xe6f0ff,0x9aa6b4,1.0],
+      tex:['snow','dirt','cobble'], size:[8,4,4], tint:[0xf4f8ff,0xb9aca0,0xc6c9cc], wall:['brick',4,0xb9a08c], conc:0xc9ced2, grass:['#b7a77c','#94855d','#d9cfae',0.25],
+      roads:[{ w:7, k:0, p:[[0,64],[0,54],[10,46],[22,38],[26,26],[25,12],[25,0]] },{ w:7, k:0, p:[[0,54],[-10,46],[-22,38],[-26,26],[-25,12],[-25,0]] },{ w:3, k:0, p:[[0,48],[2,34],[-5,20],[4,10],[0,0]] }],
+      houses:[[-13,30,3,6,0],[12,24,1,6,1],[37,32,3,7,0],[-37,24,1,6,1],[37,8,3,6,0]],
+      bags:[[-7,46],[7,38],[-6,12],[21,18],[-20,16],[12,6]], cars:[[-17,47,0x44515c,1],[31,44,0x6a2a24,1],[-31,8,0x8f969b,0]], crates:[[12,74],[13.4,74.4],[-9,62],[-33,38],[8,33]],
+      trees:[[-37,90,'pine',18],[8,44,'pine2',13],[-7,38,'pine',19],[-3,26,'pine',17],[5,16,'pine2',14],[-12,18,'pine',20],[-17,8,'pine2',13],[16,12,'pine',18],[12,34,'pine2',12],[-40,40,'pine',19],[41,46,'pine',17],[42,20,'pine2',14],[-42,10,'pine',20],[-32,48,'pine2',14],[7,4,'pine',16],[31,20,'pine2',11]], wood:['pineF','pineF',44] },
+    { name:'القاعدة الوسطى', sub:'قاعدة واحدة في النص: احتلها واثبت فيها', bio:'mideast', mid:true, fog:[0xd3c9b2,85,290], sun:[0xffe9c4,2.4], hemi:[0xfff0d8,0x6f6248,0.95],
+      tex:['ground','asphalt','cobble'], size:[6,5,4], tint:[0xe8d2a4,0xa9a8a4,0xcac2b0], wall:['brickred',3.2,0xe6d6c8], conc:0xc4beb0, grass:['#a6924e','#8d8046','#c2ae6a',0.55],
+      roads:[{ w:8, k:0, dash:1, p:[[0,64],[0,26]] },{ w:8, k:0, p:[[0,25],[18,25],[25,19],[25,0]] },{ w:8, k:0, p:[[0,25],[-18,25],[-25,19],[-25,0]] },{ w:6, k:0, p:[[25,0],[46,0]] },{ w:6, k:0, p:[[0,25],[0,10]] },{ w:3.4, k:2, p:[[0,44],[-10,42],[-28,38],[-29,28],[-24,22]] }],
+      houses:[[-17,37,1,8,1],[18,41,3,3,0],[-37,24,1,3,0],[36,30,3,8,1],[37,10,3,4,0],[12.6,-10,3,9,0]],
+      bags:[[-7,48],[7,34],[-9,30],[27,30],[-5,20],[29,14]], cars:[[-28,45,0x394c3a,1],[9,46,0x7a5f22,1],[31,20,0x9a9488,0]], crates:[[12,74],[13.4,74.4],[-9,62],[-6,38],[14.5,7],[-15,2.5]],
+      trees:[[-37,90,'aspen',15],[7,53,'aspen',16],[27,49,'aspen',18],[-32,33,'oak2',12],[41,42,'aspen',17],[-42,38,'aspen',16],[43,20,'aspen',14],[-31,12,'aspen',17],[-42,10,'oak2',12],[30,5.5,'aspen',13],[-14,46,'aspen',15],[10,38,'aspen',12]], wood:['aspenF','oakF',32] }
+  ];
+  var LOOK_H = [ ['stonewall',3.4,0xf3dcae,'flat',0xc9a878],['plaster',4,0xf6d9a8,'flat',0xb8925e],['stonewall',4,0xfff0d2,'flat',0xa98a60],['brickred',2.6,0xffffff,'gable',0x8a4a35],['plaster',4,0xffffff,'gable',0x7a4634],['brickwhite',3,0xffffff,'gable',0x5c5f66],['planks',2.6,0xe8d4bc,'snow',0x4a3a2c],['plaster',4,0xf1f4f7,'snow',0x5a4636],['brickwhite',3,0xf0e2cc,'gable',0x6d3f30],['concrete',4,0xd6cfbd,'flat',0x8f8a7c] ];
+  var M = null, WG = null, pal3 = {}, mask = null, zoneN = null;
+  function solid(x, z, w, d, h, b){ boxes.push({ x1:x-w/2, x2:x+w/2, z1:z-d/2, z2:z+d/2, h:h, b:b === undefined ? -1 : b }); }
   function both(fn){ fn(1); fn(-1); }
-  function buildWorld(){
-    DS = new THREE.Scene(); DS.fog = new THREE.Fog(0xdccba6, 90, 300);
-    dcam = new THREE.PerspectiveCamera(60, 1.8, 0.2, 800);
-    DS.add(new THREE.Mesh(skyDome.geometry, new THREE.MeshBasicMaterial({ map:makeSky('desert'), side:THREE.BackSide, fog:false, toneMapped:false })));
-    DS.add(new THREE.HemisphereLight(0xffedc9, 0x8a7350, 1.0)); DS.add(new THREE.AmbientLight(0xffffff, 0.16));
-    dsun = new THREE.DirectionalLight(0xfff0c8, 2.3); dsun.castShadow = true;
-    dsun.shadow.mapSize.set(TOUCH ? 1024 : 2048, TOUCH ? 1024 : 2048);
-    var sc = dsun.shadow.camera; sc.left = sc.bottom = -42; sc.right = sc.top = 42; sc.near = 10; sc.far = 220; dsun.shadow.bias = -0.0006;
-    DS.add(dsun); DS.add(dsun.target);
-    var ground = new THREE.Mesh(new THREE.PlaneGeometry(700, 700), landMat('desert', false)); ground.rotation.x = -Math.PI/2; ground.receiveShadow = true; DS.add(ground);
-    var g = new THREE.Group(), asphalt = mat(0x5c574f, 1), dash = mat(0xd8cfb8, 1), conc = mat(0xb9b09b, 0.95), wallM = mat(0xcdb48a, 0.95), dark = mat(0x2f332a, 0.8), glass = mat(0x35505e, 0.2, 0.6);
-    function flat(w, d, m, x, z, y){ var o = new THREE.Mesh(new THREE.PlaneGeometry(w, d), m); o.rotation.x = -Math.PI/2; o.position.set(x, y, z); o.receiveShadow = true; g.add(o); return o; }
-    flat(8, 2*56, asphalt, 0, 0, 0.03);
-    for (var z=-52; z<=52; z+=6) flat(0.2, 2.4, dash, 0, z, 0.05);
-    flat(80, 7, asphalt, 0, 0, 0.025);
+  var GAIN = { planks:2.3, dirt:2.1, lawn:1.75, plaster:1.55, wool:1.5, brickred:1.15, cobble:1.3 };
+  function pic(key, size, tint, rough){ var id = key+size+'/'+tint, m = pal3[id]; if (!m){ m = pal3[id] = skin(mat(0xffffff, rough || 0.95), key, size, tint); if (GAIN[key]) m.color.multiplyScalar(GAIN[key]); } return m; }
+  function unpack(s, T){ var b = atob(s), u = new Uint8Array(b.length); for (var i=0;i<b.length;i++) u[i] = b.charCodeAt(i); return new T(u.buffer); }
+  var geoC = {};
+  function shape(p, ps, us){ var P = unpack(p.p, Int16Array), N = unpack(p.n, Int16Array), U = unpack(p.u, Int16Array), g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(Float32Array.from(P, function(v){ return v/ps; }), 3)); g.setAttribute('normal', new THREE.BufferAttribute(Float32Array.from(N, function(v){ return v/32000; }), 3)); g.setAttribute('uv', new THREE.BufferAttribute(Float32Array.from(U, function(v){ return v/us; }), 2));
+    g.setIndex(new THREE.BufferAttribute(unpack(p.i, Uint16Array), 1)); return g; }
+  function img(src, srgb){ var t = new THREE.TextureLoader().load(src); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; }
+  function bothSides(m){ m.onBeforeCompile = function(sh){ sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace(/gl_FrontFacing \? 1\.0 : - ?1\.0/, '1.0')); }; m.customProgramCacheKey = function(){ return 'bothsides'; }; return m; }
+  var LEAF = { oakF:'oak', aspenF:'aspen', pineF:'pine', oak:'oak', oak2:'oak', ash:'ash', aspen:'aspen', pine:'pine', pine2:'pine' }, BARK = { oakF:'barkoak', aspenF:'barkbirch', pineF:'barkpine', oak:'barkoak', oak2:'barkoak', ash:'barkoak', aspen:'barkbirch', pine:'barkpine', pine2:'barkpine' };
+  function treeKit(k){
+    if (geoC[k]) return geoC[k]; var d = MAPDATA.tree[k], lm = 'leaf'+LEAF[k], bm = BARK[k];
+    if (!geoC[bm]) geoC[bm] = new THREE.MeshStandardMaterial({ map:img(MAPDATA.tex[bm]), roughness:1 });
+    if (!geoC[lm]){ var t = img(MAPDATA.leaf[LEAF[k]]); geoC[lm] = new THREE.MeshStandardMaterial({ map:t, alphaTest:0.4, side:THREE.DoubleSide, roughness:0.9, color:LEAF[k] === 'pine' ? 0xc8d8c4 : LEAF[k] === 'aspen' ? 0xf2dcb0 : 0xdfe8c8 }); bothSides(geoC[lm]); geoC[lm].userData.dressed = true; geoC[bm].userData.dressed = true; }
+    return (geoC[k] = { b:shape(d.b, 1000, 2000), l:shape(d.l, 1000, 2000), bm:geoC[bm], lm:geoC[lm], h:d.h });
+  }
+  /* many trees in few draws: one set for each kind and each 60 m square */
+  function plantTrees(list, cast){
+    var sets = {}; list.forEach(function(t){ var k = [t[2], Math.floor((t[0]+96)/48), Math.floor((t[1]+144)/48)].join(); (sets[k] || (sets[k] = [])).push(t); });
+    var m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0,1,0), s = new THREE.Vector3(), v = new THREE.Vector3();
+    for (var k in sets){ var L = sets[k], kit = treeKit(L[0][2]);
+      [[kit.b,kit.bm],[kit.l,kit.lm]].forEach(function(p){ var im = new THREE.InstancedMesh(p[0], p[1], L.length); L.forEach(function(t, i){ var f = t[3]/kit.h; q.setFromAxisAngle(up, t[0]*1.7+t[1]); im.setMatrixAt(i, m4.compose(v.set(t[0], -0.05, t[1]), q, s.set(f, f, f))); }); im.castShadow = cast; im.receiveShadow = cast; im.computeBoundingSphere(); im.userData.keep = true; im.userData.far = !cast; WG.add(im); }); }
+  }
+  function smooth(p){ if (p.length < 3) return p; var c = new THREE.CatmullRomCurve3(p.map(function(a){ return new THREE.Vector3(a[0], 0, a[1]); }), false, 'centripetal'); return c.getSpacedPoints(Math.ceil(c.getLength()/1.5)).map(function(v){ return [v.x, v.z]; }); }
+  /* where the ground is road (red), yard or path (green): painted once, blended in the ground's shader */
+  function paintMask(){
+    var c = document.createElement('canvas'), S = 5, g; c.width = 520; c.height = 1040; g = c.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0,0,520,1040); g.globalCompositeOperation = 'lighten'; g.lineCap = g.lineJoin = 'round';
+    function P(x, z){ return [(x+52)*S, (z+104)*S]; }
+    M.roads.forEach(function(r){ var pts = smooth(r.p); both(function(k){ for (var n=0;n<5;n++){ var v = Math.round(255*(n+1)/5); g.strokeStyle = r.k ? 'rgb(0,'+v+',0)' : 'rgb('+v+',0,0)'; g.lineWidth = (r.w + (r.k ? 1.6 : 1.0)*(1 - n/2))*S; g.beginPath(); pts.forEach(function(p, i){ var q = P(p[0]*k, p[1]*k); if (i) g.lineTo(q[0], q[1]); else g.moveTo(q[0], q[1]); }); g.stroke(); } }); });
+    function yard(x, z, w, d){ for (var n=0;n<5;n++){ var v = Math.round(255*(n+1)/5), e = 1.6*(1-n/2), a = P(x-w/2-e, z-d/2-e); g.fillStyle = 'rgb(0,'+v+',0)'; g.fillRect(a[0], a[1], (w+2*e)*S, (d+2*e)*S); } }
+    both(function(k){ yard(0, 75*k, 78, 37); M.houses.forEach(function(h){ yard(h[0]*k, h[1]*k, 10.5, 10.5); }); }); if (M.mid) yard(0, 0, 36, 32);
+    mask = g.getImageData(0, 0, 520, 1040).data; var t = new THREE.CanvasTexture(c); t.flipY = false; return t;
+  }
+  function onMask(x, z){ var i = clamp(Math.round((x+52)*5),0,519), j = clamp(Math.round((z+104)*5),0,1039), o = (j*520+i)*4; return Math.max(mask[o], mask[o+1])/255; }
+  function groundMat(){
+    var m = mat(0xffffff, 1), t = M.tex.map(photo), mk = paintMask(), c = M.tint.map(function(h, i){ return new THREE.Color(h).multiplyScalar(GAIN[M.tex[i]] || 1); }), s = M.size; m.userData.dressed = true; m.userData.mask = mk;
+    m.onBeforeCompile = function(sh){
+      sh.uniforms.uA = { value:t[0] }; sh.uniforms.uB = { value:t[1] }; sh.uniforms.uC = { value:t[2] }; sh.uniforms.uM = { value:mk }; sh.uniforms.cA = { value:c[0] }; sh.uniforms.cB = { value:c[1] }; sh.uniforms.cC = { value:c[2] };
+      sh.vertexShader = 'varying vec3 vWP;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vWP = (modelMatrix*vec4(transformed,1.0)).xyz;');
+      sh.fragmentShader = 'uniform sampler2D uA, uB, uC, uM; uniform vec3 cA, cB, cC; varying vec3 vWP;\n' + sh.fragmentShader.replace('#include <map_fragment>',
+        '#include <map_fragment>\n vec2 q = vWP.xz; mat2 rt = mat2(0.80,0.60,-0.60,0.80);\n vec3 a1 = texture2D(uA, q/' + s[0].toFixed(1) + ').rgb, a2 = texture2D(uA, rt*q/' + (s[0]*3.7).toFixed(1) + ').rgb;\n' +
+        ' float big = 0.5 + 0.25*sin(q.x*0.071+sin(q.y*0.053)*1.7) + 0.25*sin(q.y*0.083+sin(q.x*0.047)*2.1);\n vec3 ga = mix(a1, a2, 0.38)*cA*(0.78+0.4*big);\n' +
+        ' vec3 gb = mix(texture2D(uB, q/' + s[1].toFixed(1) + ').rgb, texture2D(uB, rt*q/' + (s[1]*3.3).toFixed(1) + ').rgb, 0.35)*cB*(0.88+0.2*big);\n vec3 gc = mix(texture2D(uC, q/' + s[2].toFixed(1) + ').rgb, texture2D(uC, rt*q/' + (s[2]*4.1).toFixed(1) + ').rgb, 0.3)*cC*(0.88+0.2*big);\n' +
+        ' vec2 mu = (q+vec2(52.0,104.0))/vec2(104.0,208.0); vec2 mm = (mu.x<0.0||mu.x>1.0||mu.y<0.0||mu.y>1.0) ? vec2(0.0) : texture2D(uM, mu).rg;\n float gr = dot(a1, vec3(0.333)) - 0.5*dot(a2, vec3(0.333)) - 0.15 + 0.12*sin(q.x*2.1+sin(q.y*1.7))*sin(q.y*2.3);\n' +
+        ' ga = mix(ga, gc, smoothstep(0.3, 0.7, mm.g + gr*0.8)); ga = mix(ga, gb, smoothstep(0.32, 0.66, mm.r + gr*0.6));\n diffuseColor.rgb *= ga;');
+    };
+    m.customProgramCacheKey = function(){ return 'duelground' + s.join(); }; return m;
+  }
+  function plantGrass(){
+    if (!M.grass) return; var c = document.createElement('canvas'), g, i; c.width = 256; c.height = 128; g = c.getContext('2d');
+    for (i=0;i<72;i++){ var x = 30+Math.random()*196, h = (26+Math.random()*96)*(1-Math.abs(x-128)/190), b = (Math.random()-0.5)*70, w = 1.5+Math.random()*2.2, gr = g.createLinearGradient(0, 128, 0, 128-h); gr.addColorStop(0, M.grass[1]); gr.addColorStop(1, M.grass[i%3]); g.fillStyle = gr; g.beginPath(); g.moveTo(x-w, 128); g.quadraticCurveTo(x-w*0.4+b*0.2, 128-h*0.6, x+b, 128-h); g.quadraticCurveTo(x+w+b*0.3, 128-h*0.5, x+w, 128); g.fill(); }
+    var t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; var m = new THREE.MeshStandardMaterial({ map:t, alphaTest:0.35, side:THREE.DoubleSide, roughness:1 }); bothSides(m); m.userData.dressed = true;
+    var P = [], U = [], N = [], I = []; for (i=0;i<3;i++){ var a = i*1.047, sx = Math.sin(a)*0.42, cz = Math.cos(a)*0.42, o = i*4; P.push(-sx,0,-cz, sx,0,cz, sx,0.36,cz, -sx,0.36,-cz); U.push(0,0,1,0,1,1,0,1); for (var n=0;n<4;n++) N.push(0,1,0); I.push(o,o+1,o+2,o,o+2,o+3); }
+    var geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); geo.setIndex(I);
+    var m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0,1,0), s = new THREE.Vector3(), v = new THREE.Vector3(), CH = 16; turf = [];
+    for (var cx=-48;cx<48;cx+=CH) for (var cz2=-96;cz2<96;cz2+=CH){ var L = [];
+      for (i=0;i<(TOUCH ? 270 : 340)*M.grass[3];i++){ var gx = cx+Math.random()*CH, gz = cz2+Math.random()*CH; if (Math.abs(gx) > 47 || onMask(gx, gz) > 0.45) continue; L.push([gx, gz]); }
+      if (!L.length) continue; var im = new THREE.InstancedMesh(geo, m, L.length); L.forEach(function(p, j){ var f = 0.7+Math.random()*0.8; q.setFromAxisAngle(up, Math.random()*6.3); im.setMatrixAt(j, m4.compose(v.set(p[0], 0, p[1]), q, s.set(f, f*(0.7+Math.random()*0.7), f))); }); im.receiveShadow = true; im.userData.keep = true; im.computeBoundingSphere(); im.cx = cx+CH/2; im.cz = cz2+CH/2; turf.push(im); WG.add(im); }
+  }
+  var turf = [], rooms = [];
+  function cullTurf(){ var p = dcam.position, R = slow ? 26 : 46; turf.forEach(function(o){ o.visible = Math.abs(o.cx-p.x) < R && Math.abs(o.cz-p.z) < R; }); rooms.forEach(function(o){ var x = o.cx-p.x, z = o.cz-p.z; o.visible = x*x+z*z < 420; }); if (slow && WG) WG.children.forEach(function(o){ if (o.userData.far) o.visible = false; }); }
+  /* a real piece of furniture (scanned models, CC0) */
+  function put(hh, k, x, z, r, y){ var g = hh.userData.inside; var d = MAPDATA.furn[k], c = geoC['f'+k] || (geoC['f'+k] = d.parts.map(function(p){ var m = new THREE.MeshStandardMaterial({ roughness:0.8, map:p.t ? img(p.t) : null }); if (!p.t) m.color.setRGB(p.f[0], p.f[1], p.f[2]); m.userData.dressed = true; return [shape(p, 8000, 8000), m]; }));
+    c.forEach(function(p){ var o = new THREE.Mesh(p[0], p[1]); o.position.set(x, y || 0, z); o.rotation.y = r; o.castShadow = false; o.receiveShadow = true; g.add(o); }); }
+  /* a house to walk into: front door, back door, windows, two rooms with furniture. The same shape is built twice: pictures and walls */
+  var HW = 9.4, HD = 8.6, HH = 3.1;
+  function house(g, x, z, r, look, two){
+    var L = LOOK_H[look], ext = pic(L[0], L[1], L[2]), inn = pic('plaster', 5, [0xf4ead6,0xe9efe6,0xf2e2cc][look%3]), wood = pic('planks', 2, 0xb98f66), trim = mat(L[4], 0.9), floor = pic(['tile','parquet','oakfloor'][look%3], 2.4, 0xffffff, 0.7), h = new THREE.Group(), ins = new THREE.Group(), a = r*Math.PI/2, sn = Math.round(Math.sin(a)), cs = Math.round(Math.cos(a)), T = 0.28;
+    function sol(cx, cz, w, d, top, b){ var X = x + cx*cs + cz*sn, Z = z - cx*sn + cz*cs; solid(X, Z, sn ? d : w, sn ? w : d, top, b); }
+    /* one wall along x (ax 0) or z (ax 1) with holes [from, to, low, high] */
+    function wall(ax, at, from, to, holes, out){
+      function piece(p, q, lo, hi){ var c = (p+q)/2, l = q-p; if (l < 0.02 || hi-lo < 0.02) return;
+        if (out){ [[out*T/4, ext],[-out*T/4, inn]].forEach(function(s){ h.add(ax ? box(T/2, hi-lo, l, s[1], at+s[0], (lo+hi)/2, c) : box(l, hi-lo, T/2, s[1], c, (lo+hi)/2, at+s[0])); }); } else h.add(ax ? box(0.16, hi-lo, l, inn, at, (lo+hi)/2, c) : box(l, hi-lo, 0.16, inn, c, (lo+hi)/2, at));
+        if (ax) sol(at, c, out ? T : 0.16, l, hi, lo < 0.1 ? undefined : lo); else sol(c, at, l, out ? T : 0.16, hi, lo < 0.1 ? undefined : lo); }
+      var p = from; holes.forEach(function(o){ piece(p, o[0], 0, HH); piece(o[0], o[1], 0, o[2]); piece(o[0], o[1], o[3], HH); p = o[1];
+        var c = (o[0]+o[1])/2, w = o[1]-o[0], D = T+0.08; function fr(u, y, ww, hh){ h.add(ax ? box(D, hh, ww, trim, at, y, u) : box(ww, hh, D, trim, u, y, at)); }
+        fr(o[0]+0.05, (o[2]+o[3])/2, 0.1, o[3]-o[2]); fr(o[1]-0.05, (o[2]+o[3])/2, 0.1, o[3]-o[2]); fr(c, o[3]-0.05, w, 0.1);
+        if (o[2] > 0){ fr(c, o[2]+0.03, w+0.24, 0.1); h.add(ax ? box(0.05, o[3]-o[2], 0.05, trim, at, (o[2]+o[3])/2, c) : box(0.05, o[3]-o[2], 0.05, trim, c, (o[2]+o[3])/2, at)); if (out && look !== 9) [o[0]-0.36, o[1]+0.36].forEach(function(u){ h.add(ax ? box(0.06, o[3]-o[2]+0.1, 0.62, wood, at+out*0.18, (o[2]+o[3])/2, u) : box(0.62, o[3]-o[2]+0.1, 0.06, wood, u, (o[2]+o[3])/2, at+out*0.18)); }); }
+        else if (out){ var leaf = ax ? box(1.7, 2.2, 0.07, wood, at-out*0.95, 1.12, o[0]+0.12) : box(0.07, 2.2, 1.7, wood, o[0]+0.12, 1.12, at-out*0.95); h.add(leaf); } }); piece(p, to, 0, HH); }
+    var w2 = HW/2-T/2, d2 = HD/2-T/2;
+    wall(0, d2, -HW/2, HW/2, [[-3.6,-2.2,1.0,2.25],[0.6,2.5,0,2.4]], 1); wall(0, -d2, -HW/2, HW/2, [[-3.6,-1.7,0,2.4],[1.6,3.2,1.0,2.25]], -1);
+    wall(1, w2, -HD/2+T, HD/2-T, [[1.4,2.8,1.0,2.25]], 1); wall(1, -w2, -HD/2+T, HD/2-T, [[-0.7,0.7,1.0,2.25]], -1); wall(1, -0.9, -HD/2+T, HD/2-T, [[0.6,2.5,0,2.4]], 0);
+    var fl = box(HW-0.1, 0.1, HD-0.1, floor, 0, 0.0, 0); fl.castShadow = false; h.add(fl); h.add(box(2.2, 0.08, 0.9, pic('cobble', 2, 0xd8d2c4), 1.55, 0.02, HD/2+0.4)); h.add(box(2.2, 0.08, 0.9, pic('cobble', 2, 0xd8d2c4), -2.65, 0.02, -HD/2-0.4));
+    h.add(box(HW-0.1, 0.1, HD-0.1, inn, 0, HH+0.05, 0));
+    var top = HH+0.1; if (two){ h.add(box(HW, 2.9, HD, ext, 0, top+1.45, 0)); h.add(box(HW+0.16, 0.16, HD+0.16, trim, 0, top+0.02, 0)); var gl = mat(0x27343c, 0.12, 0.5); [[-2.9,1],[0,1],[2.9,1],[-2.9,-1],[0,-1],[2.9,-1]].forEach(function(q){ h.add(box(1.2, 1.3, 0.1, gl, q[0], top+1.5, q[1]*HD/2)); h.add(box(1.4, 0.12, 0.26, trim, q[0], top+0.8, q[1]*HD/2)); h.add(box(1.4, 0.12, 0.2, trim, q[0], top+2.2, q[1]*HD/2)); h.add(box(0.06, 1.3, 0.16, trim, q[0], top+1.5, q[1]*HD/2)); }); [[-1.8,1],[1.8,1],[-1.8,-1],[1.8,-1]].forEach(function(q){ h.add(box(0.1, 1.3, 1.2, gl, q[1]*HW/2, top+1.5, q[0])); h.add(box(0.26, 0.12, 1.4, trim, q[1]*HW/2, top+0.8, q[0])); }); top += 2.9; }
+    if (L[3] === 'flat'){ h.add(box(HW+0.3, 0.22, HD+0.3, trim, 0, top+0.1, 0)); [[0,1],[0,-1]].forEach(function(q){ h.add(box(HW+0.3, 0.55, 0.24, ext, 0, top+0.45, q[1]*HD/2)); }); [1,-1].forEach(function(q){ h.add(box(0.24, 0.55, HD+0.3, ext, q*HW/2, top+0.45, 0)); }); if (!two) for (var i=0;i<6;i++){ var bm = cyl(0.09, 0.09, 0.7, wood, -3.7+i*1.48, HH-0.15, HD/2+0.25, 6); bm.rotation.x = Math.PI/2; h.add(bm); } sol(0, 0, HW+0.3, HD+0.3, top+0.6, HH); }
+    else { var rise = 2.3, run = HD/2+0.55, len = Math.hypot(rise, run), an = Math.atan2(rise, run), sm = L[3] === 'snow' ? pic('snow', 6, 0xffffff) : roofMat(L[4]);
+      [1,-1].forEach(function(q){ var o = box(HW+0.9, 0.16, len, sm, 0, top+rise/2-0.12, q*run/2); o.rotation.x = q*an; h.add(o); if (L[3] === 'snow'){ var o2 = box(HW+0.8, 0.1, len-0.05, wood, 0, top+rise/2-0.24, q*run/2); o2.rotation.x = q*an; h.add(o2); } });
+      var tri = new THREE.Shape(); tri.moveTo(-HD/2, 0); tri.lineTo(HD/2, 0); tri.lineTo(0, rise*HD/2/run); var tg = new THREE.ExtrudeGeometry(tri, { depth:0.2, bevelEnabled:false }); [1,-1].forEach(function(q){ var o = new THREE.Mesh(tg, ext); o.rotation.y = Math.PI/2; o.position.set(q > 0 ? HW/2-0.2 : -HW/2, top, 0); o.castShadow = o.receiveShadow = true; h.add(o); });
+      h.add(box(0.9, 2.2, 0.8, pic('brickred', 2, 0xc9b8ac), 2.6, top+1.6, -1.6)); h.add(box(1.05, 0.14, 0.95, trim, 2.6, top+2.75, -1.6)); sol(0, 0, HW, HD, top+0.6, HH); sol(0, 0, HW, HD*0.45, top+1.8, HH); }
+    /* inside: only drawn while the camera is near */
+    h.userData.inside = ins; ins.cx = x; ins.cz = z; rooms.push(ins);
+    var rug = box(2.6, 0.03, 3, pic('wool', 1.2, [0xc98a72,0x8aa3b8,0xb9a878][look%3]), 1.9, 0.065, -1.7); rug.castShadow = false; ins.add(rug);
+    put(h, 'sofa', 3.95, -1.7, -Math.PI/2); sol(3.95, -1.7, 0.9, 2.7, 0.85); put(h, 'table', 2.4, -1.7, 0); sol(2.4, -1.7, 0.6, 1.2, 0.42); put(h, 'shelf', -0.62, -2.6, Math.PI/2); sol(-0.62, -2.6, 0.36, 1.1, 1.5); put(h, 'pic', -0.8, -0.6, Math.PI/2, 1.45); put(h, 'vase', 2.4, -1.5, 0, 0.4); put(h, 'chair', 0.2, -3.6, 0.5);
+    put(h, 'arm', -3.7, 2.9, 2.4); sol(-3.7, 2.9, 0.8, 0.8, 0.8); put(h, 'side', -3.9, 1.7, 0); put(h, 'vase', -3.9, 1.7, 0, 0.76); put(h, 'chair', -4.0, -1.8, 1.4); put(h, 'pic', -4.38, 1.9, Math.PI/2, 1.5);
+    [[1.9,0],[-2.8,0]].forEach(function(q){ h.add(box(0.02, 0.5, 0.02, trim, q[0], HH-0.25, q[1])); var b = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), bulb); b.position.set(q[0], HH-0.55, q[1]); ins.add(b); });
+    put(h, 'bench', 3.4, HD/2+0.6, 0);
+    h.position.set(x, 0.02, z); h.rotation.y = a; g.add(h); ins.position.copy(h.position); ins.rotation.y = a; WG.add(ins);
+  }
+  var bulb = new THREE.MeshBasicMaterial({ color:0xffe9b8 }), roofs = {};
+  function roofMat(col){ if (roofs[col]) return roofs[col]; var c = document.createElement('canvas'), g; c.width = c.height = 256; g = c.getContext('2d'); g.fillStyle = '#2a1a14'; g.fillRect(0,0,256,256); var q = new THREE.Color(col).convertLinearToSRGB();
+    for (var y=0;y<8;y++) for (var x=-1;x<9;x++){ var v = 0.8+Math.random()*0.45, px = x*32+(y%2)*16, py = y*32, gr = g.createLinearGradient(0,py,0,py+32); function rgb(f){ return 'rgb('+[q.r,q.g,q.b].map(function(n){ return Math.min(255, n*255*f*v)|0; }).join()+')'; } gr.addColorStop(0, rgb(0.62)); gr.addColorStop(0.8, rgb(1.1)); gr.addColorStop(1, rgb(1.3)); g.fillStyle = gr; g.beginPath(); g.moveTo(px+1, py); g.lineTo(px+31, py); g.lineTo(px+31, py+22); g.quadraticCurveTo(px+16, py+36, px+1, py+22); g.fill(); }
+    for (var i=0;i<900;i++){ g.fillStyle = 'rgba(' + (i%2 ? '255,240,210,.07' : '20,12,6,.12') + ')'; g.fillRect(Math.random()*256, Math.random()*256, 2+Math.random()*4, 1+Math.random()*2); }
+    var t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(4, 2); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; var m = new THREE.MeshStandardMaterial({ map:t, roughness:0.85 }); m.userData.dressed = true; return (roofs[col] = m); }
+
+  function makeScene(){
+    DS = new THREE.Scene(); DS.fog = new THREE.Fog(0xffffff, 90, 300); dcam = new THREE.PerspectiveCamera(60, 1.8, 0.2, 800);
+    dsky = new THREE.Mesh(skyDome.geometry, new THREE.MeshBasicMaterial({ map:null, side:THREE.BackSide, fog:false, toneMapped:false })); DS.add(dsky);
+    dhemi = new THREE.HemisphereLight(0xffffff, 0x888888, 1.0); DS.add(dhemi); DS.add(new THREE.AmbientLight(0xffffff, 0.16));
+    dsun = new THREE.DirectionalLight(0xffffff, 2.3); dsun.castShadow = true; dsun.shadow.mapSize.set(TOUCH ? 1024 : 2048, TOUCH ? 1024 : 2048);
+    var sc = dsun.shadow.camera; sc.left = sc.bottom = -42; sc.right = sc.top = 42; sc.near = 10; sc.far = 220; dsun.shadow.bias = -0.0006; DS.add(dsun); DS.add(dsun.target);
+    for (var k in MAPDATA.tex) if (!TEXDATA[k]) TEXDATA[k] = MAPDATA.tex[k];
+  }
+  var dsky = null, dhemi = null, mapNow = -1;
+  function loadMap(id){
+    if (!DS) makeScene(); if (mapNow === id) return; mapNow = id; M = MAPS[id];
+    if (WG){ DS.remove(WG); WG.traverse(function(o){ if (o.isMesh && o.userData.merged) o.geometry.dispose(); if (o.isInstancedMesh) o.dispose(); if (o.material && o.material.userData.mask){ o.material.userData.mask.dispose(); o.material.dispose(); } }); }
+    WG = new THREE.Group(); boxes.length = 0; turf = []; rooms = []; fields = {};
+    dsky.material.map = makeSky(M.bio); dsky.material.needsUpdate = true; DS.fog.color.setHex(M.fog[0]); DS.fog.near = M.fog[1]; DS.fog.far = M.fog[2]; dsun.color.setHex(M.sun[0]); dsun.intensity = M.sun[1]; dhemi.color.setHex(M.hemi[0]); dhemi.groundColor.setHex(M.hemi[1]); dhemi.intensity = M.hemi[2];
+    var ground = new THREE.Mesh(new THREE.PlaneGeometry(700, 700), groundMat()); ground.rotation.x = -Math.PI/2; ground.receiveShadow = true; WG.add(ground);
+    var g = new THREE.Group(), asphalt = pic('asphalt', 5, 0x9a9894), dash = mat(0xd8cfb8, 1), conc = pic('concrete', 4, M.conc), wallM = pic(M.wall[0], M.wall[1], M.wall[2]), dark = mat(0x2f332a, 0.8), glass = mat(0x35505e, 0.2, 0.6), palms = [], big = [];
+    function flat(w, d, m, x, z, y, r){ var o = new THREE.Mesh(new THREE.PlaneGeometry(w, d), m); o.rotation.set(-Math.PI/2, 0, r || 0); o.position.set(x, y, z); o.receiveShadow = true; g.add(o); return o; }
+    M.roads.forEach(function(r){ if (!r.dash) return; var c = r.p.length < 3 ? [r.p[0], r.p[1]] : smooth(r.p), done = 0, next = 3; for (var i=1;i<c.length;i++){ var dx = c[i][0]-c[i-1][0], dz = c[i][1]-c[i-1][1], l = Math.hypot(dx, dz); while (next < done+l){ var f = (next-done)/l; both(function(k){ var X = (c[i-1][0]+dx*f)*k, Z = (c[i-1][1]+dz*f)*k; if (Math.abs(Z) < 55 && (Math.abs(Z) > 5 || Math.abs(X) > 5)) flat(0.18, 2.2, dash, X, Z, 0.03, Math.atan2(dx, dz)); }); next += 6; } done += l; } });
     both(function(k){
       var ry = k > 0 ? Math.PI : 0;
-      flat(78, 38, conc, 0, k*75, 0.02);
       /* headquarters */
-      g.add(box(16, 6.4, 8, wallM, 0, 3.2, k*86)); g.add(box(16.6, 0.5, 8.6, conc, 0, 6.5, k*86)); g.add(box(7, 2.6, 5, wallM, 0, 8, k*86)); g.add(box(7.4, 0.3, 5.4, conc, 0, 9.4, k*86));
-      g.add(box(2.4, 2.7, 0.2, dark, 0, 1.35, k*81.95));
-      [-6,-3.6,3.6,6].forEach(function(x){ [1.9,4.7].forEach(function(y){ g.add(box(1.4, 1.2, 0.14, glass, x, y, k*81.95)); }); });
+      g.add(box(16, 6.4, 8, wallM, 0, 3.2, k*86)); g.add(box(16.6, 0.5, 8.6, conc, 0, 6.5, k*86)); g.add(box(7, 2.6, 5, wallM, 0, 8, k*86)); g.add(box(7.4, 0.3, 5.4, conc, 0, 9.4, k*86)); g.add(box(16.3, 0.8, 8.3, conc, 0, 0.4, k*86));
+      g.add(box(2.4, 2.7, 0.2, dark, 0, 1.35, k*81.85));
+      [-6,-3.6,3.6,6].forEach(function(x){ [1.9,4.7].forEach(function(y){ g.add(box(1.4, 1.2, 0.14, glass, x, y, k*81.95)); g.add(box(1.6, 0.12, 0.3, conc, x, y-0.68, k*81.9)); }); });
       solid(0, k*86, 16, 8, 9);
       [['barracks',-19,80,6.4,4.6],['factory',19,83,6.8,5],['hospital',-30,80,5.4,4.2]].forEach(function(b){
         var m = milMesh({ t:b[0], x:b[1]*k, z:b[2]*k, r:k > 0 ? Math.PI/2 : -Math.PI/2 }); g.add(m); solid(b[1]*k, b[2]*k, b[4], b[3], 3.2); });
@@ -20100,35 +20238,47 @@ var DUEL = (function(){
         for (var r=0;r<3;r++) for (var i=0;i<n;i++) g.add(sackBox(0.98, 0.4, 0.62, null, cx - len/2 + (i+0.5+(r%2)*0.3)*len/n, 0.19 + r*0.35, k*56));
         solid(cx, k*56, len, 0.7, 1.1);
       });
-      [-1,1].forEach(function(sd){ g.add(box(0.5, 2.8, 38, wallM, sd*40, 1.4, k*75)); solid(sd*40, k*75, 0.5, 38, 2.8); g.add(box(6, 2.8, 0.5, wallM, sd*37, 1.4, k*56)); solid(sd*37, k*56, 6, 0.5, 2.8); });
-      /* helicopter pad and capture circle */
-      var pad = new THREE.Mesh(new THREE.CircleGeometry(5.6, 36), asphalt); pad.rotation.x = -Math.PI/2; pad.position.set(28*k, 0.05, 68*k); pad.receiveShadow = true; g.add(pad);
-      [[-1.1,0,0.5,3.6],[1.1,0,0.5,3.6],[0,0,2.2,0.5]].forEach(function(b){ flat(b[2], b[3], dash, 28*k + b[0], 68*k + b[1], 0.07); });
-      /* town: old houses, trees, wrecks and cover */
-      [[-19,38],[20,33],[-31,17],[13,13],[33,9]].forEach(function(h, i){
-        oldHouse(g, h[0]*k, h[1]*k, h[0]*k > 0 ? -1 : 1, i, 'desert'); solid(h[0]*k, h[1]*k, 7.2, 8.2, 3.4 + (i%3)*0.8); });
-      [[-7,44],[7,28],[-8,20],[24,20],[-24,28],[-6,7]].forEach(function(b, i){
-        for (var r=0;r<3;r++) for (var n=0;n<4;n++) g.add(sackBox(0.98, 0.4, 0.62, null, b[0]*k + (n-1.5+(r%2)*0.2)*0.9, 0.19 + r*0.35, b[1]*k));
-        solid(b[0]*k, b[1]*k, 3.8, 0.8, 1.1); });
-      [[-12,28,0x7a2f22,0.4],[9,46,0x3d5566,1.4],[22,48,0x8a8578,0.2]].forEach(function(c){
-        var car = realCar(c[2]); car.position.set(c[0]*k, 0, c[1]*k); car.rotation.y = c[3] < 1 ? 0 : Math.PI/2; g.add(car);
-        if (c[3] < 1) solid(c[0]*k, c[1]*k, 3.7, 1.7, 1.45); else solid(c[0]*k, c[1]*k, 1.7, 3.7, 1.45); });
-      [[12,74],[13.4,74.4],[-9,62],[-26,48],[4.5,18]].forEach(function(b){
-        g.add(realBarrel(b[0]*k, 0.48, b[1]*k)); g.add(box(1.1, 1.1, 1.1, crateMat(), (b[0]+1.2)*k, 0.55, (b[1]-0.4)*k)); solid((b[0]+0.7)*k, (b[1]-0.2)*k, 2.2, 1.2, 1.1); });
-      [[-25,64],[-14.5,14],[27,41],[-36,42],[39,22],[-43,8],[43,48],[-43,30],[11,51]].forEach(function(p, i){
-        var tr = new THREE.Group(); naturalTree(tr, 5.5 + (i%3), true); tr.position.set(p[0]*k, 0, p[1]*k); tr.rotation.y = i; g.add(tr); solid(p[0]*k, p[1]*k, 0.5, 0.5, 5); });
+      [-1,1].forEach(function(sd){ g.add(box(0.5, 2.8, 38, wallM, sd*40, 1.4, k*75)); g.add(box(0.7, 0.16, 38.2, conc, sd*40, 2.86, k*75)); solid(sd*40, k*75, 0.5, 38, 2.8); g.add(box(6, 2.8, 0.5, wallM, sd*37, 1.4, k*56)); g.add(box(6.1, 0.16, 0.7, conc, sd*37, 2.86, k*56)); solid(sd*37, k*56, 6, 0.5, 2.8); });
+      /* garrison buildings */
+      [-27,27].forEach(function(x){ var b = new THREE.Group(), i, j;
+        b.add(box(9.4, 4.2, 7.4, wallM, 0, 2.1, 0)); b.add(box(9.8, 0.24, 7.8, conc, 0, 4.1, 0)); b.add(box(9.5, 0.7, 7.5, conc, 0, 0.35, 0));
+        [[0,-3.75,9.8,0.24],[0,3.75,9.8,0.24]].forEach(function(p){ b.add(box(p[2], 0.8, p[3], wallM, p[0], 4.6, p[1])); });
+        [-4.78,4.78].forEach(function(px){ b.add(box(0.24, 0.8, 7.7, wallM, px, 4.6, 0)); });
+        for (i=0;i<9;i++) for (j=0;j<2;j++) b.add(sackBox(0.98, 0.34, 0.5, null, -4.2 + i*1.05 + j*0.2, 5.12 + j*0.26, -3.72));
+        b.add(box(2.6, 2.3, 2, wallM, -2.6, 5.3, 2.4)); b.add(box(2.9, 0.18, 2.3, conc, -2.6, 6.5, 2.4)); b.add(box(0.95, 1.9, 0.1, dark, -2.6, 5.1, 1.36));
+        b.add(box(1.5, 2.4, 0.16, dark, 0, 1.2, 3.72)); b.add(box(2.1, 0.2, 1, conc, 0, 2.6, 4));
+        [-3.2,-1.1,1.1,3.2].forEach(function(wx){ b.add(box(1.1, 1, 0.12, glass, wx, 2.5, -3.72)); b.add(box(1.3, 0.12, 0.3, conc, wx, 1.95, -3.78)); }); [-3.2,3.2].forEach(function(wx){ b.add(box(1.1, 1, 0.12, glass, wx, 2.5, 3.72)); });
+        [-1.8,1.8].forEach(function(wz){ b.add(box(0.12, 1, 1.1, glass, 4.72, 2.5, wz)); b.add(box(0.12, 1, 1.1, glass, -4.72, 2.5, wz)); });
+        b.add(cyl(0.03, 0.05, 3.4, dark, -3.4, 8.2, 2.4, 6)); b.add(box(0.9, 0.6, 0.9, conc, 3.6, 4.5, 2.8));
+        b.position.set(x*k, 0, 66*k); b.rotation.y = k > 0 ? 0 : Math.PI; g.add(b); solid(x*k, 66*k, 9.4, 7.4, 4.15);
+      });
+      /* helicopter pad */
+      var pad = new THREE.Mesh(new THREE.CircleGeometry(5.6, 36), asphalt); pad.rotation.x = -Math.PI/2; pad.position.set(32*k, 0.04, 84*k); pad.receiveShadow = true; g.add(pad);
+      [[-1.1,0,0.5,3.6],[1.1,0,0.5,3.6],[0,0,2.2,0.5]].forEach(function(b){ flat(b[2], b[3], dash, 32*k + b[0], 84*k + b[1], 0.06); });
+      /* between the bases: houses, cover, wrecks, trees */
+      M.houses.forEach(function(h){ house(g, h[0]*k, h[1]*k, (h[2] + (k > 0 ? 0 : 2))%4, h[3], h[4]); });
+      M.bags.forEach(function(b){ for (var r=0;r<3;r++) for (var n=0;n<4;n++) g.add(sackBox(0.98, 0.4, 0.62, null, b[0]*k + (n-1.5+(r%2)*0.2)*0.9, 0.19 + r*0.35, b[1]*k)); solid(b[0]*k, b[1]*k, 3.8, 0.8, 1.1); });
+      M.cars.forEach(function(c){ var car = realCar(c[2]); car.position.set(c[0]*k, 0, c[1]*k); car.rotation.y = c[3] ? Math.PI/2 : 0; g.add(car); if (!c[3]) solid(c[0]*k, c[1]*k, 3.7, 1.7, 1.45); else solid(c[0]*k, c[1]*k, 1.7, 3.7, 1.45); });
+      M.crates.forEach(function(b){ g.add(realBarrel(b[0]*k, 0.48, b[1]*k)); g.add(box(1.1, 1.1, 1.1, crateMat(), (b[0]+1.2)*k, 0.55, (b[1]-0.4)*k)); solid((b[0]+0.7)*k, (b[1]-0.2)*k, 2.2, 1.2, 1.1); });
+      M.trees.forEach(function(p, i){ if (p[2] === 'palm') palms.push([p[0]*k, p[1]*k, p[3], i]); else big.push([p[0]*k, p[1]*k, p[2], p[3]]); solid(p[0]*k, p[1]*k, 0.7, 0.7, 9); });
+      if (M.mid){ /* the walls of the middle base: a wide gate to each side and one towards each player */
+        [-1,1].forEach(function(sd){ var X = sd*11.75*k; g.add(box(12.5, 2.6, 0.5, wallM, X, 1.3, 16*k)); g.add(box(12.6, 0.16, 0.7, conc, X, 2.66, 16*k)); solid(X, 16*k, 12.5, 0.5, 2.6); g.add(box(1, 3.4, 1, conc, sd*5*k, 1.7, 16*k)); solid(sd*5*k, 16*k, 1, 1, 3.4); });
+        [[10,12],[-10,12]].forEach(function(q){ g.add(box(0.5, 2.6, q[1], wallM, 18*k, 1.3, q[0]*k)); g.add(box(0.7, 0.16, q[1]+0.1, conc, 18*k, 2.66, q[0]*k)); solid(18*k, q[0]*k, 0.5, q[1], 2.6); });
+        var tw = milMesh({ t:'tower', x:14*k, z:12*k, r:0 }); g.add(tw); solid(14*k, 12*k, 2.4, 2.4, 5); flat(11, 0.3, dash, 0, 13*k, 0.03);
+        [[6,6.5],[-6.5,-1.5]].forEach(function(b){ for (var r=0;r<3;r++) for (var n=0;n<4;n++) g.add(sackBox(0.98, 0.4, 0.62, null, b[0]*k + (n-1.5+(r%2)*0.2)*0.9, 0.19 + r*0.35, b[1]*k)); solid(b[0]*k, b[1]*k, 3.8, 0.8, 1.1); }); }
     });
-    var rock = landMat('desert', true), big = [rockGeo(1), rockGeo(1), rockGeo(1)];
-    for (var i=0;i<46;i++){ var a = i/46*6.283, R = 1 + (i*7%5)*0.12, o = new THREE.Mesh(big[i%3], rock);
-      o.position.set(Math.cos(a)*78*R, -2, Math.sin(a)*132*R); o.scale.set(15+(i%4)*4, 11+(i*5%7)*3, 15+(i%3)*5); o.rotation.y = i; o.receiveShadow = true; g.add(o); }
-    var keepOrig = mergedOriginals; mergeStatic(g); mergedOriginals = keepOrig;
-    DS.add(g);
-    buildGrid();
+    palms.forEach(function(p){ var tr = new THREE.Group(); naturalTree(tr, p[2], true); tr.position.set(p[0], 0, p[1]); tr.rotation.y = p[3]; g.add(tr); });
+    /* the woods and hills around the field: only to look at */
+    var wd = M.wood, nw = wd[wd.length-1], edge = []; for (var i=0;i<nw;i++){ var s = i%2 ? 1 : -1, wz = -98 + 196*((i*0.618)%1), wx = s*(52 + ((i*7)%5)*4.5), kind = wd[i%(wd.length-1)]; if (kind === 'palm'){ var pt = new THREE.Group(); naturalTree(pt, 6+(i%4), true); pt.position.set(wx, 0, wz); g.add(pt); } else edge.push([wx, wz, kind, 14+(i*5%7)]); }
+    var rock = landMat(M.bio, true), bigR = [rockGeo(1), rockGeo(1), rockGeo(1)];
+    for (i=0;i<46;i++){ var a = i/46*6.283, R = 1 + (i*7%5)*0.12, o = new THREE.Mesh(bigR[i%3], rock); o.position.set(Math.cos(a)*88*R, -2, Math.sin(a)*138*R); o.scale.set(15+(i%4)*4, 11+(i*5%7)*3, 15+(i%3)*5); o.rotation.y = i; o.receiveShadow = true; g.add(o); }
+    var keepOrig = mergedOriginals; mergeStatic(g); mergedOriginals = keepOrig; WG.add(g);
+    plantTrees(big, true); plantTrees(edge, false); plantGrass(); DS.add(WG); buildGrid();
   }
   /* ---------- walls: bumping, sight and path finding ---------- */
   function collide(p, r, y){
     for (var n=0;n<2;n++) for (var i=0;i<boxes.length;i++){
-      var b = boxes[i]; if ((y||0) > b.h) continue;
+      var b = boxes[i]; if ((y||0) > b.h || (y||0)+1.75 < b.b) continue; if (p.x < b.x1-r || p.x > b.x2+r || p.z < b.z1-r || p.z > b.z2+r) continue;
       var cx = clamp(p.x, b.x1, b.x2), cz = clamp(p.z, b.z1, b.z2), dx = p.x-cx, dz = p.z-cz, d = dx*dx+dz*dz;
       if (d >= r*r) continue;
       if (d > 1e-6){ d = Math.sqrt(d); p.x = cx + dx/d*r; p.z = cz + dz/d*r; }
@@ -20139,23 +20289,23 @@ var DUEL = (function(){
   }
   /* first hit (0..1) of a segment with the walls */
   function wallHit(ax, ay, az, bx, by, bz){
-    var dx = bx-ax, dy = by-ay, dz = bz-az, best = 1;
-    for (var i=0;i<boxes.length;i++){
-      var b = boxes[i], t0 = 0, t1 = best;
-      var S = [[ax,dx,b.x1,b.x2],[ay,dy,-1,b.h],[az,dz,b.z1,b.z2]], ok = true;
-      for (var k=0;k<3 && ok;k++){ var s = S[k];
-        if (Math.abs(s[1]) < 1e-7){ if (s[0] < s[2] || s[0] > s[3]) ok = false; }
-        else { var u = (s[2]-s[0])/s[1], v = (s[3]-s[0])/s[1]; if (u > v){ var w = u; u = v; v = w; } if (u > t0) t0 = u; if (v < t1) t1 = v; if (t0 > t1) ok = false; } }
-      if (ok && t0 < best) best = t0;
+    var dx = bx-ax, dy = by-ay, dz = bz-az, best = 1, lx = Math.min(ax,bx), hx = Math.max(ax,bx), lz = Math.min(az,bz), hz = Math.max(az,bz), ly = Math.min(ay,by), hy = Math.max(ay,by), ix = Math.abs(dx) < 1e-7 ? 0 : 1/dx, iy = Math.abs(dy) < 1e-7 ? 0 : 1/dy, iz = Math.abs(dz) < 1e-7 ? 0 : 1/dz;
+    for (var i=0,n=boxes.length;i<n;i++){
+      var b = boxes[i]; if (b.x1 > hx || b.x2 < lx || b.z1 > hz || b.z2 < lz || b.b > hy || b.h < ly) continue;
+      var t0 = 0, t1 = best, u, v;
+      if (ix){ u = (b.x1-ax)*ix; v = (b.x2-ax)*ix; if (u > v){ t0 = Math.max(t0, v); t1 = Math.min(t1, u); } else { t0 = Math.max(t0, u); t1 = Math.min(t1, v); } }
+      if (iy){ u = (b.b-ay)*iy; v = (b.h-ay)*iy; if (u > v){ t0 = Math.max(t0, v); t1 = Math.min(t1, u); } else { t0 = Math.max(t0, u); t1 = Math.min(t1, v); } }
+      if (iz){ u = (b.z1-az)*iz; v = (b.z2-az)*iz; if (u > v){ t0 = Math.max(t0, v); t1 = Math.min(t1, u); } else { t0 = Math.max(t0, u); t1 = Math.min(t1, v); } }
+      if (t0 <= t1 && t0 < best) best = t0;
     }
     return best;
   }
-  var CS = 1.5, GN = 62, GM = 126, blocked = null, fields = {};
+  var CS = 1, GN = 93, GM = 189, blocked = null, fields = {};
   function cell(x, z){ return clamp(Math.floor((x+46.5)/CS), 0, GN-1) + GN*clamp(Math.floor((z+94.5)/CS), 0, GM-1); }
   function buildGrid(){
     blocked = new Uint8Array(GN*GM);
     for (var j=0;j<GM;j++) for (var i=0;i<GN;i++){ var x = (i+0.5)*CS-46.5, z = (j+0.5)*CS-94.5;
-      for (var n=0;n<boxes.length;n++){ var b = boxes[n]; if (x > b.x1-0.65 && x < b.x2+0.65 && z > b.z1-0.65 && z < b.z2+0.65){ blocked[i+GN*j] = 1; break; } } }
+      for (var n=0;n<boxes.length;n++){ var b = boxes[n]; if (b.b < 1.8 && x > b.x1-0.45 && x < b.x2+0.45 && z > b.z1-0.45 && z < b.z2+0.45){ blocked[i+GN*j] = 1; break; } } }
   }
   function field(x, z, key){
     var f = fields[key], now = tNow, c = cell(x, z);
@@ -20193,7 +20343,7 @@ var DUEL = (function(){
     bg.scale.set(w*1.06, 0.17, 1); fg.scale.set(w, 0.1, 1); bg.position.y = fg.position.y = y; fg.renderOrder = 2; bg.visible = fg.visible = false; u.root.add(bg); u.root.add(fg); u.bar = [bg, fg, w];
   }
   function newTeam(side, mine, local, name, country){
-    var k = side ? -1 : 1, t = { side:side, k:k, mine:mine, local:local, name:name, country:country, units:[], cap:0, lost:false, order:mine ? 'follow' : 'attack', ride:'', dealt:[], relief:0, age:0 };
+    var k = side ? -1 : 1, t = { side:side, k:k, mine:mine, local:local, name:name, country:country, units:[], cap:0, men:MEN, lost:false, order:mine ? 'follow' : 'attack', ride:'', dealt:[], relief:0, age:0 };
     var pal = countryPalette(country), skins = [0xc99a72, 0xb98a64, 0xd9ae84, 0xa87a54];
     function unit(kind, i, hp){ var u = { kind:kind, i:i, t:t, x:0, y:0, z:0, yaw:k > 0 ? Math.PI : 0, pitch:0, gun:0, hp:hp, max:hp, dead:false, deadT:0, spd:0, sh:0, cd:rand(0.3,1), think:rand(0,0.3), foe:null, hurtT:9, mvx:0, mvz:0, fl:0, wob:rand(0,9) }; t.units[i] = u; t.dealt[i] = 0; return u; }
     for (var i=0;i<=NS;i++){
@@ -20221,20 +20371,39 @@ var DUEL = (function(){
     t.zone = new THREE.Mesh(new THREE.RingGeometry(CAPR-0.35, CAPR, 56), new THREE.MeshBasicMaterial({ color:mine ? 0x59c2ff : 0xff4a30, transparent:true, opacity:0.75, depthWrite:false, side:THREE.DoubleSide })); t.zone.rotation.x = -Math.PI/2; t.zone.position.y = 0.1; fg.add(t.zone);
     fg.position.set(0, 0, HQZ*k); DS.add(fg); t.fg = fg;
     t.units.forEach(function(u){ if (u.kind !== 'tower') spawn(u, true); });
+    if (local) t.units.slice(NS-3, NS+1).forEach(function(u){ var b = bldOf(t, u.i), s; u.slot = freeSlot(t, b); u.post = u.up = b; s = SLOT[u.slot]; u.x = b.x + s[0]*b.k; u.z = b.z + s[1]*b.k; u.y = TOP; });
     return t;
+  }
+  /* ---------- the base in the middle: taken like a flag, then held. The first player's phone (side 0) counts ---------- */
+  var mid = { p:0, own:0, s:[0,0], g:null, cont:false, shown:9 };
+  function midStart(){ if (mid.g){ DS.remove(mid.g); mid.g = null; } Object.assign(mid, { p:0, own:0, s:[0,0], cont:false, shown:9 }); if (!M.mid) return;
+    var g = mid.g = new THREE.Group(); g.add(cyl(0.11, 0.15, 13, mat(0xd6d6d0, 0.4, 0.6), 0, 6.5, 0, 10)); g.add(cyl(1.5, 1.8, 0.5, mat(0xa7a294, 1), 0, 0.25, 0, 20));
+    mid.f = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 2.6, 10, 1), new THREE.MeshStandardMaterial({ color:0xf2efe6, side:THREE.DoubleSide, roughness:0.9 })); mid.f.position.set(2.2, 11.3, 0); g.add(mid.f);
+    mid.z = new THREE.Mesh(new THREE.RingGeometry(CAPR-0.4, CAPR, 60), new THREE.MeshBasicMaterial({ color:0xf5edda, transparent:true, opacity:0.8, depthWrite:false, side:THREE.DoubleSide })); mid.z.rotation.x = -Math.PI/2; mid.z.position.y = 0.1; g.add(mid.z); DS.add(g);
+    teams.forEach(function(t){ t.zone.visible = false; }); }
+  function teamOf(k){ return me.k === k ? me : foe; }
+  function stepMid(dt){
+    if (!M.mid) return;
+    if (state === 'play' && (vs === 'bot' || me.side === 0)){ var n = {}; n[1] = n[-1] = 0; teams.forEach(function(t){ t.units.forEach(function(u){ if (u.s && !gone(u) && u.y < 1.5 && dist2D(u.x, u.z, 0, 0) < CAPR) n[t.k]++; }); });
+      mid.cont = n[1] > 0 && n[-1] > 0; if (!mid.cont){ var k = n[1] ? 1 : n[-1] ? -1 : 0; if (k){ mid.p = clamp(mid.p + k*dt/CAPT*(n[k] > 2 ? 2.3 : 1.6), -1, 1); if (mid.p*k >= 1) mid.own = k; else if (mid.own === -k && mid.p*k > 0) mid.own = 0; } else mid.p += clamp(mid.own-mid.p, -dt/CAPT, dt/CAPT); }
+      if (mid.own && !mid.cont) mid.s[mid.own > 0 ? 0 : 1] += dt; }
+    if (mid.shown !== mid.own){ if (mid.shown !== 9 && state === 'play'){ var w = mid.own ? teamOf(mid.own) : null; if (w === me){ say('سيطرت على القاعدة! اثبت فيها'); sfx.win(); } else if (w){ say(w.name + ' سيطر على القاعدة! استرجعها'); sfx.alarm(); } }
+      mid.shown = mid.own; var m = mid.f.material; if (m.map){ m.map.dispose(); m.map = null; } if (mid.own){ m.map = makeFlagTexture(teamOf(mid.own).country.code); m.color.setHex(0xffffff); } else m.color.setHex(0xf2efe6); m.needsUpdate = true; mid.z.material.color.setHex(!mid.own ? 0xf5edda : mid.own === me.k ? 0x59c2ff : 0xff4a30); }
+    mid.f.position.y = 11.3 - (1-Math.abs(mid.p))*(mid.own ? 7 : 0); mid.f.rotation.y = Math.sin(tNow*1.1)*0.25; var p = mid.f.geometry.attributes.position; for (var i=0;i<p.count;i++) p.setZ(i, Math.sin(tNow*5 + p.getX(i)*1.7)*0.15*(p.getX(i)+2.1)/4.2); p.needsUpdate = true;
+    if (state === 'play') for (var q=0;q<2;q++) if (mid.s[q] >= HOLD) teams.forEach(function(t){ if (t.side !== q) t.lost = true; });
   }
   function dropTeam(t){
     t.units.forEach(function(u){ DS.remove(u.root); [u.s, u.tk && u.tk.gunner].forEach(function(s){ if (s) s.mats.forEach(function(m){ m.dispose(); }); }); });
     DS.remove(t.fg);
   }
   function spawn(u, first){
-    var k = u.t.k; u.dead = false; u.deadT = 0; u.hp = u.max; u.pitch = 0; u.y = 0; u.yaw = k > 0 ? Math.PI : 0; u.spd = 0; u.gun = 0; u.foe = null; u.root.visible = true; u.vy = 0; u.wreck = false;
-    if (u.kind === 'hero'){ u.x = 0; u.z = 66*k; } else if (u.kind === 'sol'){ u.x = (first ? (u.i-3.5)*2.2 : -13 + u.i)*k; u.z = (first ? 69 : 76)*k; }
-    else if (u.kind === 'car'){ u.x = 10*k; u.z = 68*k; } else if (u.kind === 'heli'){ u.x = 28*k; u.z = 68*k; }
+    var k = u.t.k; u.dead = false; u.deadT = 0; u.hp = u.max; u.pitch = 0; u.y = 0; u.yaw = k > 0 ? Math.PI : 0; u.spd = 0; u.gun = 0; u.foe = null; u.root.visible = true; u.vy = 0; u.up = null; u.post = null; u.climb = 0;
+    if (u.kind === 'hero'){ u.x = 0; u.z = 66*k; } else if (u.kind === 'sol'){ u.x = (first ? ((u.i-1)%5-2)*2.4 : -13 + u.i)*k; u.z = (first ? 69 + ((u.i-1)/5|0)*2 : 76)*k; }
+    else if (u.kind === 'car'){ u.x = 10*k; u.z = 68*k; } else if (u.kind === 'heli'){ u.x = 32*k; u.z = 84*k; }
     if (u.s) resetSoldierPose(u.s);
   }
-  function targetY(u){ return u.kind === 'tower' ? 5 : u.kind === 'car' ? 1.3 : u.kind === 'heli' ? u.y + 1.6 : u.y + 1.2; }
-  function gone(u){ return u.dead || (u.kind === 'hero' && !!u.t.ride); }
+  function targetY(u){ return u.kind === 'tower' ? 5 : u.kind === 'car' ? 1.3 : u.kind === 'heli' ? u.y + 1.6 : u.y + 1.2 - 0.45*(u.da||0); }
+  function gone(u){ return u.dead || u.climb > 0 || (u.kind === 'hero' && !!u.t.ride); }
   function vol(x, z){ var h = me.units[0]; return clamp(0.26 - dist2D(x, z, h.x, h.z)*0.0042, 0.015, 0.24); }
 
   /* ---------- damage ---------- */
@@ -20246,20 +20415,21 @@ var DUEL = (function(){
   }
   function hurt(u, d){
     if (u.dead) return;
+    if (u.up || u.y >= TOP) d *= 0.6;
     u.hp -= d; u.hurtT = 0; if (u.s) u.s.hitT = 0.2;
     if (u.t.mine && (u.kind === 'hero' || u.t.ride === u.kind)){ C.shake = Math.max(C.shake, 0.12); W.calm = 0; el.red.style.opacity = 0.55; if (Math.random() < 0.5) sfx.hurt(); }
     if (u.hp <= 0) kill(u);
   }
   function kill(u){
-    u.hp = 0; u.dead = true; u.deadT = 0; died(u);
+    u.hp = 0; u.dead = true; u.deadT = 0; u.climb = 0; u.post = null; if (u.kind === 'sol') u.t.men = Math.max(0, u.t.men-1); died(u);
     if (u.t.ride === u.kind){ u.t.ride = ''; var h = u.t.units[0]; h.x = u.x; h.z = u.z; h.y = 0; if (u.t.mine) say('دُمّرت مركبتك!'); hurt(h, 999); }
-    if (u.t.mine && u.kind === 'hero') W.respawn = 6;
+    if (u.t.mine && u.kind === 'hero') W.respawn = u.t.men > 0 ? 6 : 12; if (u.t.mine && u.kind === 'hero'){ I.aim = false; el.aim.classList.remove('sel'); el.cr.style.opacity = 1; setDuck(false); stopRun(); }
   }
   function died(u){
     if (u.s){ startDeathPose(u.s); burst(_v2.set(u.x, 1, u.z), 0x8a7a5c, 8, 2, 0.6, 5, 1); }
     else { boom(u.x, u.kind === 'tower' ? 4 : u.y + 1, u.z, 1.3); }
-    if (!u.t.mine && state === 'play'){ sfx.kill(); feed(u.kind === 'hero' ? 'أصبت القائد ' + u.t.name + '!' : u.kind === 'car' ? 'دمّرت سيارة العدو!' : u.kind === 'heli' ? 'أسقطت مروحية العدو!' : u.kind === 'tower' ? 'دمّرت برج حراسة!' : 'سقط جندي للعدو'); }
-    else if (u.t.mine && u.kind !== 'hero' && u.kind !== 'sol') feed(u.kind === 'tower' ? 'خسرت برج حراسة' : u.kind === 'car' ? 'خسرت سيارتك، تعود بعد قليل' : 'خسرت مروحيتك، تعود بعد قليل');
+    if (!u.t.mine && state === 'play'){ sfx.kill(); feed(u.kind === 'hero' ? 'أصبت القائد ' + u.t.name + '!' : u.kind === 'car' ? 'دمّرت سيارة العدو الوحيدة!' : u.kind === 'heli' ? 'أسقطت مروحية العدو الوحيدة!' : u.kind === 'tower' ? 'دمّرت برج حراسة!' : 'سقط جندي للعدو'); }
+    else if (u.t.mine && u.kind !== 'hero' && u.kind !== 'sol') feed(u.kind === 'tower' ? 'خسرت برج حراسة' : u.kind === 'car' ? 'خسرت سيارتك، ولا توجد غيرها' : 'خسرت مروحيتك، ولا توجد غيرها');
   }
   function splash(x, y, z, r, d, by){
     var en = by === me ? foe : me;
@@ -20277,7 +20447,7 @@ var DUEL = (function(){
   var A = new THREE.Vector3(), B = new THREE.Vector3(), D = new THREE.Vector3();
   function flashShot(u, tx, ty, tz){
     var y = u.kind === 'tower' ? 5.4 : u.kind === 'car' ? 2.45 : u.kind === 'heli' ? u.y+0.9 : u.y+1.45, a = u.kind === 'car' ? u.gun : u.yaw, f = u.kind === 'heli' ? 3 : u.kind === 'car' ? 1.5 : 0.8;
-    A.set(u.x+Math.sin(a)*f, y, u.z+Math.cos(a)*f); B.set(tx, ty, tz); tracer(A, B, u.t.mine ? 0xffe2a0 : 0xff8a5e);
+    A.set(u.x+Math.sin(a)*f, y - (u.s ? 0.5*(u.da||0) : 0), u.z+Math.cos(a)*f); if (u.t.mine && u.kind === 'hero' && C.zoom > 0.9) A.set(0.02, -0.1, -1.1).applyMatrix4(dcam.matrixWorld); B.set(tx, ty, tz); tracer(A, B, u.t.mine ? 0xffe2a0 : 0xff8a5e);
     if (u.s){ u.s.flashT = 0.05; u.s.recoil = 1; } if (u.tk){ u.tk.mgFlash.visible = true; u.mf = 0.05; }
     if (u.t.mine && u.kind === 'hero') sfx.shoot(); else sfx.enemyShoot(vol(u.x, u.z));
   }
@@ -20298,12 +20468,34 @@ var DUEL = (function(){
     u.sh++; flashShot(u, e.x+rand(-o,o), y+rand(-o,o)*0.6, e.z+rand(-o,o));
     if (!miss) hit(e, dmg*(e.kind === 'car' || e.kind === 'tower' ? 0.45 : e.kind === 'heli' ? 0.6 : 1), u.t);
   }
+  /* up to the roof and down again: through the door, a moment on the stairs, then a place at the parapet */
+  function roof(u, dt, ord){
+    var want = !!u.post, b = u.up || u.post; if (!b) return false;
+    if (u.climb > 0){ u.climb -= dt; u.spd = 0; if (u.climb <= 0){ u.climb = 0; if (u.going){ var s = SLOT[u.slot||0]; u.up = b; u.x = b.x + s[0]*b.k; u.z = b.z + s[1]*b.k; u.y = TOP; } else { u.up = null; u.x = b.dx; u.z = b.dz + 0.4*b.k; u.y = 0; } u.mvx = u.mvz = 0; } return true; }
+    if (!want){ if (u.up){ u.going = false; u.climb = 0.9; return true; } return false; }
+    if (!u.up){ if (dist2D(u.x, u.z, b.dx, b.dz) < 1.3){ u.going = true; u.climb = 0.9; return true; }
+      var d = steer(u, b.dx, b.dz, 'door'+BLD.indexOf(b)); walk(u, d[0]*4.6, d[1]*4.6, dt); u.fl = 0; u.pitch = 0; if (u.spd > 0.6) u.yaw = angleLerp(u.yaw, Math.atan2(u.mvx, u.mvz), Math.min(1, dt*6)); return true; }
+    u.spd = 0; var e = u.foe;
+    if (e){ var w = Math.atan2(e.x-u.x, e.z-u.z); u.yaw = angleLerp(u.yaw, w, Math.min(1, dt*8)); u.pitch = Math.atan2(targetY(e)-u.y-1.4, dist2D(u.x, u.z, e.x, e.z)); u.fl = 1; if (Math.abs(angD(w, u.yaw)) < 0.35) autoFire(u, e, dt, 0.16, 7, 0.65); }
+    else { u.fl = 0; u.pitch = 0; u.yaw = angleLerp(u.yaw, b.k > 0 ? Math.PI : 0, Math.min(1, dt*2)); }
+    return true;
+  }
+  function onRoof(t, b){ return t.units.filter(function(u){ return u.kind === 'sol' && !u.dead && u.post === b; }); }
+  function freeSlot(t, b){ var used = onRoof(t, b).map(function(u){ return u.slot; }), ord = [1,2,0,3,4]; for (var i=0;i<5;i++) if (used.indexOf(ord[i]) < 0) return ord[i]; return 0; }
+  function station(t, b, n){
+    var now = onRoof(t, b), k;
+    for (k=now.length-1;k>=n;k--) now[k].post = null;
+    if (now.length < n){ var near = t.units.filter(function(u){ return u.kind === 'sol' && !u.dead && !u.post && !u.up && !(u.climb > 0); }).sort(function(p, q){ return dist2D(p.x,p.z,b.dx,b.dz) - dist2D(q.x,q.z,b.dx,b.dz); }).slice(0, n-now.length);
+      near.forEach(function(u){ u.slot = freeSlot(t, b); u.post = b; }); return now.length + near.length; }
+    return n;
+  }
   var POSTS = [[-6,59],[6,59],[-22,60],[22,60],[-3,70],[4,73]];
   function brain(u, dt, bot){
     var t = u.t, k = t.k, h = t.units[0], en = t === me ? foe : me, gx, gz, key, near = 1.2, sp = 4.6;
-    u.think -= dt; if (u.think <= 0){ u.think = rand(0.25, 0.45); u.foe = seek(u, 40); } if (u.foe && gone(u.foe)) u.foe = null;
-    var ord = t.order; if (bot) ord = u.kind === 'hero' ? (t.age > 25 ? 'attack' : 'defend') : (u.i <= 4 && t.age > 12 ? 'attack' : 'defend');
-    if (ord === 'attack'){ var a = u.i*1.05; gx = Math.sin(a)*4.5; gz = en.k*HQZ + Math.cos(a)*4.5; key = 'hq'+en.side+u.i; near = 1.5; }
+    u.think -= dt; if (u.think <= 0){ u.think = rand(0.25, 0.45); u.foe = seek(u, u.up ? 50 : 40); } if (u.foe && gone(u.foe)) u.foe = null;
+    var ord = t.order; if (bot) ord = u.kind === 'hero' ? (t.age > 25 ? 'attack' : 'defend') : (u.i <= 6 && t.age > 12 ? 'attack' : 'defend');
+    if (u.kind === 'sol' && roof(u, dt, ord)) return;
+    if (ord === 'attack'){ var a = u.i*1.05, ar = M.mid ? 6 : 4.5; gx = Math.sin(a)*ar; gz = (M.mid ? 0 : en.k*HQZ) + Math.cos(a)*ar; key = 'hq'+en.side+u.i; near = 1.5; }
     else if (ord === 'defend'){ var p = POSTS[(u.i+5)%6]; gx = p[0]*k; gz = p[1]*k; key = 'post'+t.side+u.i; }
     else { var v = t.ride === 'car' ? t.units[N_CAR] : t.ride === 'heli' ? t.units[N_HELI] : h, yw = v.yaw, sx = ((u.i%2)*2-1)*(1.6+((u.i-1)>>1)*1.1), bz = -1.8-((u.i-1)>>1)*1.5;
       gx = v.x + Math.sin(yw)*bz + Math.cos(yw)*sx; gz = v.z + Math.cos(yw)*bz - Math.sin(yw)*sx; var gp = { x:gx, z:gz }; collide(gp, 0.5); gx = gp.x; gz = gp.z; key = 'hero'+t.side; if (dist2D(u.x,u.z,gx,gz) > 7) sp = 6; else if (dist2D(u.x,u.z,gx,gz) < 2 && v.spd < 2.2) sp = 1.7; near = u.go ? 0.45 : 1.9; }
@@ -20314,9 +20506,9 @@ var DUEL = (function(){
     u.go = go;
     if (go){ var s = steer(u, gx, gz, key); mx = s[0]*sp; mz = s[1]*sp; }
     else if (e && ord !== 'follow'){ var q = Math.atan2(e.x-u.x, e.z-u.z) + Math.PI/2, sd = Math.sin(tNow*0.9 + u.wob) > 0 ? 2.3 : -2.3; if (Math.abs(Math.sin(tNow*0.9 + u.wob)) > 0.45){ mx = Math.sin(q)*sd; mz = Math.cos(q)*sd; } }
-    t.units.forEach(function(o){ if (o === u || o.dead || o.kind !== 'sol' && o.kind !== 'hero') return; var ax = u.x-o.x, az = u.z-o.z, l = Math.hypot(ax, az); if (l < 1.1 && l > 0.01){ u.x += ax/l*(1.1-l)*dt*2.5; u.z += az/l*(1.1-l)*dt*2.5; } });
+    t.units.forEach(function(o){ if (o === u || o.dead || o.y > 1 || o.kind !== 'sol' && o.kind !== 'hero') return; var ax = u.x-o.x, az = u.z-o.z, l = Math.hypot(ax, az); if (l < 1.1 && l > 0.01){ u.x += ax/l*(1.1-l)*dt*2.5; u.z += az/l*(1.1-l)*dt*2.5; } });
     walk(u, mx, mz, dt);
-    if (e){ var want = Math.atan2(e.x-u.x, e.z-u.z); u.yaw = angleLerp(u.yaw, want, Math.min(1, dt*9)); u.pitch = Math.atan2(targetY(e)-1.4, dist2D(u.x,u.z,e.x,e.z)); u.fl = 1;
+    if (e){ var want = Math.atan2(e.x-u.x, e.z-u.z); u.yaw = angleLerp(u.yaw, want, Math.min(1, dt*9)); u.pitch = Math.atan2(targetY(e)-u.y-1.4, dist2D(u.x,u.z,e.x,e.z)); u.fl = 1;
       if (Math.abs(angD(want, u.yaw)) < 0.35) autoFire(u, e, dt, 0.16, bot && u.kind === 'hero' ? 9 : 7, 0.6); }
     else { u.fl = 0; u.pitch = 0; if (u.spd > 0.6) u.yaw = angleLerp(u.yaw, Math.atan2(u.mvx, u.mvz), Math.min(1, dt*6)); }
   }
@@ -20324,12 +20516,13 @@ var DUEL = (function(){
     u.mvx = lerp(u.mvx, mx, Math.min(1, dt*10)); u.mvz = lerp(u.mvz, mz, Math.min(1, dt*10));
     var ox = u.x, oz = u.z; u.x += u.mvx*dt; u.z += u.mvz*dt; collide(u, 0.42, u.y); var real = Math.hypot(u.x-ox, u.z-oz)/Math.max(dt, 0.001), int = Math.hypot(u.mvx, u.mvz); u.spd = lerp(u.spd, int < 0.35 ? 0 : Math.min(int, real + 0.4), Math.min(1, dt*14));
   }
+  function alive(t){ var n = 0; for (var i=1;i<=NS;i++) if (!t.units[i].dead) n++; return n; }
   function stepLocal(t, dt){
     t.age += dt; var bot = !t.mine;
     t.units.forEach(function(u){
       if (u.dead){ u.deadT += dt;
-        var wait = u.kind === 'hero' ? 6 : u.kind === 'sol' ? 14 : u.kind === 'car' ? 40 : u.kind === 'heli' ? 55 : 1e9;
-        if (u.deadT > wait && (u.kind === 'hero' || t.cap < 0.05)){ spawn(u); if (t.mine && u.kind === 'hero'){ W.mag = 30; W.nade = 4; W.rl = 0; C.yaw = u.yaw; C.pitch = 0.12; } else if (t.mine && u.kind !== 'sol') feed(u.kind === 'car' ? 'سيارتك جاهزة في القاعدة' : 'مروحيتك جاهزة في القاعدة'); }
+        var wait = u.kind === 'hero' ? (t.men > 0 ? 6 : 12) : u.kind === 'sol' ? 5 : 1e9;
+        if (u.deadT > wait && (u.kind === 'hero' || alive(t) < t.men)){ spawn(u); if (t.mine && u.kind === 'hero'){ W.mag = 30; W.nade = 4; W.rl = 0; C.yaw = u.yaw; C.pitch = 0.12; } }
         return; }
       if (u.hurtT > 6 && dist2D(u.x, u.z, 0, HQZ*t.k) < 26) u.hp = Math.min(u.max, u.hp + dt*(u.s ? 14 : 22));
       if (u.kind === 'hero'){ if (bot) brain(u, dt, true); if (u.hurtT > 5) u.hp = Math.min(u.max, u.hp + dt*12); }
@@ -20345,6 +20538,9 @@ var DUEL = (function(){
     var en = t === me ? foe : me, att = 0, def = 0;
     en.units.forEach(function(u){ if (u.s && !gone(u) && dist2D(u.x, u.z, 0, HQZ*t.k) < CAPR) att++; }); t.units.forEach(function(u){ if (u.s && !gone(u) && dist2D(u.x, u.z, 0, HQZ*t.k) < CAPR) def++; });
     t.cont = att > 0 && def > 0;
+    /* the flag cannot be touched while its hundred soldiers last; with a middle base, only that one counts */
+    if (M.mid){ t.cap = 0; t.cont = t.shut = false; return; }
+    if (t.men > 0){ t.cap = 0; t.cont = false; t.shut = att > 0; return; } t.shut = false;
     if (att && !def) t.cap = Math.min(1, t.cap + dt/CAPT*(att > 2 ? 1.3 : 1)); else if (!att) t.cap = Math.max(0, t.cap - dt/CAPT*0.7);
     if (t.cap >= 1) t.lost = true;
   }
@@ -20356,15 +20552,16 @@ var DUEL = (function(){
     var o = dcam.position, d = aimDir().clone(), r = range + skip, t = wallHit(o.x, o.y, o.z, o.x+d.x*r, o.y+d.y*r, o.z+d.z*r)*r, who = null;
     if (d.y < -0.001) t = Math.min(t, (0.02-o.y)/d.y);
     foe.units.forEach(function(u){ if (gone(u)) return;
-      var ps = u.s ? [[u.y+0.55,0.42],[u.y+1.15,0.46],[u.y+1.66,0.3]] : u.kind === 'car' ? [[1.1,1.7],[2.2,0.9]] : u.kind === 'heli' ? [[u.y+1.6,2.2]] : [[5,1.6],[2.5,1.2]];
+      var lo = 0.5*(u.da||0), ps = u.s ? [[u.y+0.55-lo*0.4,0.42],[u.y+1.15-lo*0.8,0.46],[u.y+1.66-lo,0.3]] : u.kind === 'car' ? [[1.1,1.7],[2.2,0.9]] : u.kind === 'heli' ? [[u.y+1.6,2.2]] : [[5,1.6],[2.5,1.2]];
       ps.forEach(function(p, n){ var x = u.x-o.x, y = p[0]-o.y, z = u.z-o.z, a = x*d.x+y*d.y+z*d.z; if (a < skip*0.8 || a > t + 0.6) return; var m = x*x+y*y+z*z-a*a; if (m < p[1]*p[1]){ var q = a - Math.sqrt(p[1]*p[1]-m); if (q < t){ t = q; who = { u:u, head:u.s && n === 2 }; } } }); });
     return { x:o.x+d.x*t, y:o.y+d.y*t, z:o.z+d.z*t, who:who };
   }
+  function eyeY(u){ return u.y + 1.66 - 0.55*(u.da||0); }
   function shootMine(u, dmg, spread){
-    var p = look(u.kind === 'heli' ? 110 : 90, u.kind === 'hero' ? (C.zoom > 0.5 ? 1.8 : 3) : 8), hy = u.kind === 'heli' ? u.y+0.9 : u.kind === 'car' ? 2.45 : u.y+1.5;
+    var p = look(u.kind === 'heli' ? 110 : 90, u.kind === 'hero' ? (C.zoom > 0.9 ? 0.3 : 3) : 8), hy = u.kind === 'heli' ? u.y+0.9 : u.kind === 'car' ? 2.45 : eyeY(u)-0.1;
     var w = wallHit(u.x, hy, u.z, p.x, p.y, p.z); if (w < 0.96 && !(p.who && p.who.u.kind === 'tower')){ p.x = u.x+(p.x-u.x)*w; p.y = hy+(p.y-hy)*w; p.z = u.z+(p.z-u.z)*w; p.who = null; }
     u.sh++; flashShot(u, p.x+rand(-spread,spread), p.y+rand(-spread,spread), p.z+rand(-spread,spread));
-    if (p.who){ hit(p.who.u, dmg*(p.who.head ? 1.8 : 1)*(p.who.u.kind === 'tower' || p.who.u.kind === 'car' ? 0.7 : 1), me); sfx.hit(); el.mark.style.opacity = 1; }
+    if (p.who){ var hd = p.who.head, big = hd && !p.who.u.dead; hit(p.who.u, hd ? (p.who.u.kind === 'sol' ? 170 : 62) : dmg*(p.who.u.kind === 'tower' || p.who.u.kind === 'car' ? 0.7 : 1), me); sfx.hit(); el.mark.style.opacity = 1; el.mark.classList.toggle('hd', !!hd); if (big) feed('ضربة رأس!'); }
     else burst(_v2.set(p.x, p.y, p.z), 0xb99b6a, 4, 2.5, 0.35, 6, 0.8);
   }
   function lob(kind){
@@ -20400,8 +20597,12 @@ var DUEL = (function(){
   function ride(){
     if (state !== 'play') return; var h = me.units[0]; if (h.dead) return;
     if (me.ride){ var v = me.units[me.ride === 'car' ? N_CAR : N_HELI]; if (v.kind === 'heli' && v.y > 1.6){ feed('انزل إلى الأرض أولاً ثم اخرج'); return; } v.y = 0; me.ride = ''; h.x = v.x + Math.cos(v.yaw)*2.6; h.z = v.z - Math.sin(v.yaw)*2.6; h.y = 0; collide(h, 0.45); sfx.beep(); return; }
-    var c = nearRide(); if (c){ me.ride = c.kind; I.aim = false; sfx.repair(); say(c.kind === 'car' ? 'حرّك العصا للقيادة، و«نار» للرشاش' : 'زر «فوق» للإقلاع، والعصا للطيران، و«صاروخ» للقصف'); }
+    if (h.up){ h.x = h.up.dx; h.z = h.up.dz + 0.4*h.up.k; h.y = 0; h.vy = 0; h.up = null; sfx.beep(); return; }
+    var c = nearRide(); if (!c){ var dr = nearDoor(); if (dr){ h.up = dr; h.x = dr.x; h.z = dr.z - 1.6*dr.k; h.y = TOP; h.vy = 0; C.yaw = dr.k > 0 ? Math.PI : 0; C.k = 1; sfx.beep(); } return; }
+    if (c){ zoom(false); setDuck(false); stopRun(); me.ride = c.kind; sfx.repair(); say(c.kind === 'car' ? 'حرّك العصا للقيادة، و«نار» للرشاش' : 'زر «فوق» للإقلاع، والعصا للطيران، و«صاروخ» للقصف'); }
   }
+  function nearDoor(){ var h = me.units[0]; return BLD.filter(function(b){ return dist2D(h.x, h.z, b.dx, b.dz) < 3; })[0] || null; }
+  function nearBld(){ var h = me.units[0]; if (h.dead || me.ride) return null; return BLD.filter(function(b){ return b.k === me.k && Math.abs(h.x-b.x) < 9 && Math.abs(h.z-b.z) < 8.5; })[0] || null; }
   function nearRide(){ var h = me.units[0], b = null; [N_CAR, N_HELI].forEach(function(i){ var u = me.units[i]; if (!u.dead && dist2D(h.x, h.z, u.x, u.z) < 4.6) b = u; }); return b; }
   function stepHero(dt){
     var h = me.units[0], K = I.keys, mx = I.jx + (K.d||K.arrowright ? 1 : 0) - (K.a||K.arrowleft ? 1 : 0), mz = -I.jy + (K.w||K.arrowup ? 1 : 0) - (K.s||K.arrowdown ? 1 : 0), l = Math.hypot(mx, mz); if (l > 1){ mx /= l; mz /= l; }
@@ -20418,22 +20619,42 @@ var DUEL = (function(){
     if (me.ride === 'heli'){ var a = me.units[N_HELI], up = (I.up||K[' '] ? 1 : 0) - (I.down||K.c ? 1 : 0), air = a.y > 0.4 ? 1 : 0; a.vx = lerp(a.vx||0, vx*17*air, Math.min(1, dt*1.8)); a.vz = lerp(a.vz||0, vz*17*air, Math.min(1, dt*1.8)); a.vy = lerp(a.vy||0, up*8, Math.min(1, dt*3));
       a.x += a.vx*dt; a.z += a.vz*dt; a.y = clamp(a.y + a.vy*dt, 0, 30); collide(a, 2.2, a.y); a.yaw = angleLerp(a.yaw, C.yaw, Math.min(1, dt*3)); a.spd = Math.hypot(a.vx, a.vz); h.x = a.x; h.z = a.z; h.y = 0;
       a.eng = (a.eng||0)-dt; if (a.eng <= 0){ a.eng = 0.11; sfx.rotor(0.12); } if (fire && W.cd <= 0){ W.cd = 0.1; shootMine(a, 15, 0.3); } return; }
-    h.duck = 0; var push = Math.min(1, Math.hypot(mx, mz)), run = !I.aim && !fire && mz > 0.88 && Math.abs(mx) < 0.45, spd = push < 0.08 ? 0 : (I.aim ? 2.3 : push < 0.5 ? 1.7 : run ? 6 : mz < -0.4 ? 3.8 : 4.6)/push;
-    if (h.y > 0 || h.vy > 0){ h.vy = (h.vy||0) - 20*dt; h.y = Math.max(0, h.y + h.vy*dt); if (h.y === 0) h.vy = 0; } h.s.air = h.y > 0.02;
-    walk(h, vx*spd, vz*spd, dt); W.shootT = Math.max(0, (W.shootT||0)-dt);
-    if (fire && W.rl <= 0 && W.cd <= 0){ if (W.mag > 0){ W.mag--; W.cd = 0.115; W.shootT = 0.6; shootMine(h, 22, I.aim ? 0.03 : 0.1); C.pitch -= 0.006; } else reload(); }
+    if (I.run && I.joy === null && !l) mz = 1;
+    if (K.shift && l > 0.1){ if (!I.aim && !I.duck) W.shift = 0.15; } W.shift = Math.max(0, (W.shift||0)-dt);
+    if ((I.run || I.ready) && (I.aim || fire || I.duck)) stopRun();
+    sx = Math.sin(C.yaw); cz = Math.cos(C.yaw); vx = sx*mz - cz*mx; vz = cz*mz + sx*mx;
+    var push = Math.min(1, Math.hypot(mx, mz)); I.jog = push > (I.jog ? 0.46 : 0.62);
+    var run = (I.run || I.ready || W.shift > 0) && push > 0.3 && mz > 0.2, spd = push < 0.1 ? 0 : (I.duck ? 1.9 : I.aim ? 2.2 : run ? 6.1 : I.jog ? (mz < -0.4 ? 3.8 : 4.5) : 1.75)/push;
+    /* crouched behind a low wall he rises to shoot, then drops back */
+    W.peek = Math.max(0, (W.peek||0)-dt); if (I.duck && fire && wallHit(h.x, 0.6+h.y, h.z, h.x+sx*1.8, 0.6+h.y, h.z+cz*1.8) < 1) W.peek = 0.7;
+    h.duck = I.duck && W.peek <= 0 ? 1 : 0; W.running = run && spd > 0;
+    var fl = h.up ? TOP : 0; if (h.y > fl || h.vy > 0){ h.vy = (h.vy||0) - 21*dt; h.y = Math.max(fl, h.y + h.vy*dt); if (h.y === fl){ h.vy = 0; h.s.landT = 0.28; } } h.s.air = h.y > fl + 0.02;
+    walk(h, vx*spd, vz*spd, dt); if (h.up){ h.x = clamp(h.x, h.up.x-4.2, h.up.x+4.2); h.z = clamp(h.z, h.up.z-3.1, h.up.z+3.1); } W.shootT = Math.max(0, (W.shootT||0)-dt);
+    if (fire && W.rl <= 0 && W.cd <= 0){ if (W.mag > 0){ W.mag--; W.cd = 0.115; W.shootT = 0.6; shootMine(h, 22, I.aim ? 0.015 : I.duck ? 0.06 : 0.1); C.pitch -= I.aim ? 0.004 : 0.006; } else reload(); }
     var aim = I.aim || W.shootT > 0 || fire; h.fl = aim ? 1 : 0;
     h.yaw = angleLerp(h.yaw, C.yaw, 1 - Math.pow(0.0000001, dt)); h.pitch = -C.pitch;
     if (dist2D(h.x, h.z, 0, HQZ*me.k) < 24) W.nade = Math.min(4, W.nade + dt*0.4 > 4 ? 4 : W.nade + (W.nt = (W.nt||0)+dt, W.nt > 2.5 ? (W.nt = 0, 1) : 0));
   }
   function reload(){ var h = me.units[0]; if (W.rl > 0 || W.mag >= 30 || h.dead || me.ride) return; W.rl = 1.5; sfx.reload(); }
-  function jump(){ var h = me.units[0]; if (!h.dead && !me.ride && h.y <= 0){ h.vy = 7.2; h.y = 0.03; sfx.jump(); } }
+  function setDuck(v){ I.duck = !!v; if (v) stopRun(); el.duck.classList.toggle('sel', I.duck); }
+  function startRun(){ var h = me && me.units[0]; if (!h || h.dead || me.ride) return; if (I.aim) zoom(false); if (I.duck) setDuck(false); I.run = true; runMark(); }
+  function stopRun(){ if (!I.run && !I.ready) return; I.run = I.ready = false; if (I.joy === null){ I.jx = I.jy = 0; el.knob.style.transform = ''; } runMark(); }
+  function runMark(){ el.run.className = I.run ? 'on' : I.ready ? 'ready' : ''; }
+  /* over the shoulder <-> through the sight: what was under the crosshair stays under the red dot */
+  function zoom(v){
+    v = !!v; var h = me && me.units[0]; if (v && (!h || h.dead || me.ride || (state !== 'play' && state !== 'count'))) return; if (v === I.aim) return;
+    if (h && !me.ride){ var p = look(90, v ? 3 : 0.3), L = Math.hypot(p.x-h.x, p.z-h.z);
+      if (L > 2){ if (v){ C.yaw = Math.atan2(p.x-h.x, p.z-h.z); C.pitch = clamp(Math.atan2(eyeY(h)-p.y, L), -0.95, 1.1); }
+        else { C.yaw += Math.asin(clamp(0.8/L, -0.5, 0.5)); C.pitch = clamp(Math.atan2(h.y+1.9-0.5*(h.da||0)-p.y, L), -0.95, 1.1); } } }
+    I.aim = v; if (v) stopRun(); el.aim.classList.toggle('sel', v); el.cr.style.opacity = v ? 0 : 1;
+  }
+  function jump(){ var h = me.units[0]; if (!h.dead && !me.ride && h.y <= (h.up ? TOP : 0)){ if (I.duck) setDuck(false); h.vy = 7.6; h.y += 0.03; sfx.jump(); } }
 
   /* ---------- drawing a unit from its numbers ---------- */
   function draw(u, dt){
-    var r = u.root; u.hurtT += dt;
-    if (u.s){ var hid = u.kind === 'hero' && !!u.t.ride && !u.dead; r.visible = !hid && !(u.dead && u.deadT > 5 && u.kind === 'sol'); r.position.set(u.x, u.y+0.05, u.z); r.rotation.y = u.yaw; u.ring.visible = !u.dead;
-      if (!r.visible) return;
+    var r = u.root; u.hurtT += dt; if (u.s){ u.da = lerp(u.da||0, u.duck && !u.dead ? 1 : 0, 1 - Math.pow(0.000002, dt)); u.s.duck = u.da; }
+    if (u.s){ var hid = u.kind === 'hero' && !!u.t.ride && !u.dead; r.visible = !hid && !(u.climb > 0) && !(u.dead && u.deadT > 5 && u.kind === 'sol'); r.position.set(u.x, u.y+0.05, u.z); r.rotation.y = u.yaw; u.ring.visible = !u.dead;
+      if (!r.visible) return; var fx1 = u.x-dcam.position.x, fz1 = u.z-dcam.position.z, far = fx1*fx1+fz1*fz1 > 1200; if (far !== u.far){ u.far = far; r.traverse(function(o){ if (o.isMesh && (o.castShadow || o.userData.cs)){ o.userData.cs = 1; o.castShadow = !far; } }); }
       if (u.dead) poseDead(u.s, dt); else { u.pp = lerp(u.pp||0, u.pitch, Math.min(1, dt*14)); if (u.spd > 0.4) u.ml = localMoveAngle(u.mvx, u.mvz, u.yaw); poseSoldier(u.s, dt, u.spd, u.fl > 0, false, u.pp, u.ml||0); } }
     else if (u.kind === 'car'){ r.position.set(u.x, 0.04, u.z); r.rotation.y = u.yaw; r.rotation.z = u.dead ? 0.12 : 0; r.visible = !(u.dead && u.deadT > 25);
       u.tk.wheels.forEach(function(w){ w.rotation.x += u.spd*dt/0.5; }); u.tk.mgPivot.rotation.y = u.gun-u.yaw; u.tk.gunner.root.rotation.y = u.gun-u.yaw; u.tk.gunner.root.visible = !u.dead; if ((u.mf = (u.mf||0)-dt) <= 0) u.tk.mgFlash.visible = false; if (!u.dead) poseSoldier(u.tk.gunner, dt, 0, true, false, 0, 0); }
@@ -20446,28 +20667,45 @@ var DUEL = (function(){
   }
   function showBar(u){ if (!u.bar) return; var v = !u.dead && u.hurtT < 3 && !(u.t.mine && u.kind === 'hero'); u.bar[0].visible = u.bar[1].visible = v; if (v) u.bar[1].scale.x = Math.max(0.01, u.bar[2]*u.hp/u.max); }
   function camStep(dt){
-    var h = me.units[0], v = me.ride === 'car' ? me.units[N_CAR] : me.ride === 'heli' ? me.units[N_HELI] : h; C.zoom = lerp(C.zoom, I.aim && !me.ride && !h.dead ? 1 : 0, Math.min(1, dt*10));
-    var d = aimDir().clone(), dist = me.ride === 'heli' ? 12 : me.ride === 'car' ? 8 : lerp(3.7, 1.9, C.zoom), side = me.ride ? 0 : lerp(0.75, 0.55, C.zoom), y = me.ride === 'heli' ? v.y+3.4 : me.ride === 'car' ? 3.2 : v.y+1.75, rx = -Math.cos(C.yaw)*side, rz = Math.sin(C.yaw)*side;
+    var h = me.units[0], v = me.ride === 'car' ? me.units[N_CAR] : me.ride === 'heli' ? me.units[N_HELI] : h, da = h.da||0, foot = v === h;
+    C.zoom = I.aim && foot && !h.dead ? Math.min(1, C.zoom + dt*5.5) : Math.max(0, C.zoom - dt*6.5); var z = C.zoom*C.zoom*(3-2*C.zoom);
+    var d = aimDir().clone(), dist = me.ride === 'heli' ? 12 : me.ride === 'car' ? 8 : 3.7, side = foot ? 0.8 : 0, y = me.ride === 'heli' ? v.y+3.4 : me.ride === 'car' ? 3.2 : v.y+1.9-0.5*da, rx = -Math.cos(C.yaw)*side, rz = Math.sin(C.yaw)*side;
     var hx = v.x, hz = v.z, tx = hx+rx-d.x*dist, ty = Math.max(0.45, y-d.y*dist), tz = hz+rz-d.z*dist, w = wallHit(hx, y, hz, tx, ty, tz), k = w < 1 ? Math.max(0.08, w-0.07) : 1;
-    C.k = C.k === undefined || k < C.k ? k : lerp(C.k, k, Math.min(1, dt*5)); k = C.k;
+    C.k = C.k === undefined ? k : lerp(C.k, k, 1 - Math.pow(k < C.k ? 0.0000002 : 0.12, dt)); k = C.k;
     dcam.position.set(hx+(tx-hx)*k, y+(ty-y)*k, hz+(tz-hz)*k);
+    if (foot && h.spd > 0.6 && h.y <= (h.up ? TOP : 0)){ C.step += dt*h.spd*1.5; dcam.position.y += Math.sin(C.step)*0.022*(1-z)*Math.min(1, h.spd/6); }
+    if (z > 0){ A.set(h.x+Math.sin(C.yaw)*0.12, eyeY(h), h.z+Math.cos(C.yaw)*0.12); dcam.position.lerp(A, z); }
     if (C.shake > 0.005){ dcam.position.x += rand(-1,1)*C.shake*0.3; dcam.position.y += rand(-1,1)*C.shake*0.25; C.shake *= Math.pow(0.01, dt); }
-    A.copy(dcam.position).add(d); dcam.lookAt(A); var fov = lerp(60, 38, C.zoom), as = viewW/viewH; if (Math.abs(dcam.fov-fov) > 0.05 || dcam.aspect !== as){ dcam.fov = fov; dcam.aspect = as; dcam.updateProjectionMatrix(); } dcam.updateMatrixWorld();
-    if (h.s) h.root.visible = h.root.visible && k > 0.3;
+    A.copy(dcam.position).add(d); dcam.lookAt(A); var want = I.aim && foot ? 40 : W.running && foot && !h.dead ? 64 : 58, fov = lerp(dcam.fov, want, 1 - Math.pow(0.0001, dt)), as = viewW/viewH; if (Math.abs(dcam.fov-fov) > 0.02 || dcam.aspect !== as){ dcam.fov = fov; dcam.aspect = as; dcam.updateProjectionMatrix(); } dcam.updateMatrixWorld();
+    h.root.visible = h.root.visible && C.zoom < 0.55 && k > 0.3;
+    hands(dt, h);
     dsun.target.position.set(Math.round(v.x+Math.sin(C.yaw)*16), 0, Math.round(v.z+Math.cos(C.yaw)*16)); dsun.position.set(dsun.target.position.x+50, 85, dsun.target.position.z+28);
+  }
+
+  /* the rifle in his own hands, the same one as in the story */
+  function hands(dt, h){
+    var fp = C.zoom > 0.55 && !me.ride && !h.dead; V.show = fp; var dy = angD(C.yaw, V.ly), dp = C.pitch-V.lp, e = 1 - Math.pow(0.0008, dt); V.ly = C.yaw; V.lp = C.pitch;
+    V.sx = lerp(V.sx, clamp(dy*0.35, -0.018, 0.018), e); V.sy = lerp(V.sy, clamp(dp*0.3, -0.014, 0.014), e); vm.visible = fp; if (!fp) return;
+    var mv = Math.min(1, h.spd/6), up = (C.zoom-0.55)/0.45, rec = h.s.recoil||0, dip = W.rl > 0 ? Math.sin(clamp(1-W.rl/1.5, 0, 1)*Math.PI) : 0; h.s.recoil = Math.max(0, rec - dt*9); if (h.s.flashT > 0) h.s.flashT -= dt*0.5; V.bob += dt*(2+7*mv);
+    vm.position.set(V.sx + Math.cos(V.bob*0.5)*0.0045*mv, V.sy - (1-up)*0.14 - dip*0.16 + Math.sin(V.bob)*(0.0012+0.004*mv), rec*0.022); vm.rotation.set(rec*0.018 - dip*0.35, V.sx*0.6, V.sx*1.4 + dip*0.3);
+    vmFlash.visible = h.s.flashT > 0; if (vmFlash.visible) vmFlash.rotation.z = Math.random()*6.3; if (vmCam.aspect !== dcam.aspect){ vmCam.aspect = dcam.aspect; vmCam.updateProjectionMatrix(); }
   }
 
   /* ---------- between the two phones ---------- */
   function pack(){
-    var o = []; me.units.forEach(function(u){ o.push(Math.round(u.x*20), Math.round(u.y*20), Math.round(u.z*20), Math.round(angD(u.yaw,0)*100), Math.round(clamp(u.kind === 'car' ? angD(u.gun,0) : u.pitch, -3.2, 3.2)*100), Math.ceil(u.hp), u.sh%1000, (u.fl > 0 ? 1 : 0) + (u.dead ? 2 : 0)); });
-    return { n:W.rd, t:Math.round(performance.now()), u:o, d:me.dealt.map(function(n){ return Math.round(n); }), c:Math.round(me.cap*100)/100, x:me.cont ? 1 : 0, r:me.ride, l:me.lost ? 1 : 0, e:exList };
+    var o = []; me.units.forEach(function(u){ o.push(Math.round(u.x*20), Math.round(u.y*20), Math.round(u.z*20), Math.round(angD(u.yaw,0)*100), Math.round(clamp(u.kind === 'car' ? angD(u.gun,0) : u.pitch, -3.2, 3.2)*100), Math.ceil(u.hp), u.sh%1000, (u.fl > 0 ? 1 : 0) + (u.dead ? 2 : 0) + (u.climb > 0 ? 4 : 0) + (u.duck ? 8 : 0)); });
+    return { n:W.rd, t:Math.round(performance.now()), u:o, d:me.dealt.map(function(n){ return Math.round(n); }), c:Math.round(me.cap*100)/100, m:me.men, s:me.shut ? 1 : 0, x:me.cont ? 1 : 0, r:me.ride, l:me.lost ? 1 : 0, e:exList, b:M.mid && me.side === 0 ? [Math.round(mid.p*100)/100, mid.own, Math.round(mid.s[0]*10)/10, Math.round(mid.s[1]*10)/10, mid.cont ? 1 : 0] : 0 };
   }
   function send(){
     if (!net.room) return; var now = performance.now(); if (now - net.sendAt < 70) return; net.sendAt = now;
     net.room.presence({ g:(state === 'play' || state === 'over' || state === 'count') && vs === 'net' && me ? pack() : null }).catch(function(){});
   }
-  function hello(){ if (!net.room) return; net.room.presence({ duel:net.want ? { n:(heroName || 'لاعب').slice(0,16), f:selectedCountry.code, o:net.op || '', r:net.round } : null }).catch(function(){}); }
+  function hello(){ if (!net.room) return; net.room.presence({ duel:net.want ? { v:VER, n:(heroName || 'لاعب').slice(0,16), f:selectedCountry.code, o:net.op || '', r:net.round, h:net.host ? 1 : 0, m:mapPick } : null }).catch(function(){}); }
   function duelOf(p){ var d = p && p.presence && p.presence.duel; return d && typeof d === 'object' && p.kind === 'viewer' ? d : null; }
+  /* a game is opened under the player's name; only someone who types that name gets into the same room */
+  function tidy(n){ n = String(n||''); if (n.normalize) n = n.normalize('NFC'); return n.replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '').replace(/\s+/g, ' ').trim().toLowerCase(); }
+  function code(n){ var a = 0xdeadbeef, b = 0x41c6ce57; n = tidy(n); for (var i=0;i<n.length;i++){ var c = n.charCodeAt(i); a = Math.imul(a^c, 2654435761); b = Math.imul(b^c, 1597334677); } a = Math.imul(a^(a>>>16), 2246822507)^Math.imul(b^(b>>>13), 3266489909); b = Math.imul(b^(b>>>16), 2246822507)^Math.imul(a^(a>>>13), 3266489909); return 'd4-' + ('0000000'+(a>>>0).toString(16)).slice(-8) + ('0000000'+(b>>>0).toString(16)).slice(-8); }
+  function waiting(){ lobby(net.host ? 'لعبتك مفتوحة باسم «' + net.key + '». قل لرفيقك أن يكتب هذا الاسم بالضبط ثم يضغط «ادخل لعبته».' : 'لا توجد لعبة مفتوحة باسم «' + net.key + '» الآن. تأكد أن الاسم مكتوب بالضبط. ننتظر أن يفتحها…'); }
   function peers(ch){
     var list = ch.peers, self = null, op = null; list.forEach(function(p){ if (p.sameTab) self = p; if (p.peer === net.op) op = p; });
     if (self) net.me = self.peer; if (!net.want || !net.me) return;
@@ -20475,11 +20713,15 @@ var DUEL = (function(){
       if (state === 'play' || state === 'count' || state === 'over'){ net.op = null; net.round = 0; hello(); if (state !== 'over'){ finish('left'); } else { el.again.disabled = true; el.res2.textContent = 'خرج اللاعب الآخر.'; } return; }
       net.op = null; hello(); }
     if (!net.op && state === 'lobby'){
-      var free = list.filter(function(p){ var d = duelOf(p); return d && p.peer !== net.me && (!d.o || d.o === net.me); }).sort(function(a, b){ return a.peer < b.peer ? -1 : 1; });
-      if (free.length){ net.op = free[0].peer; op = free[0]; net.round = 1; hello(); }
-      else lobby(list.some(function(p){ return duelOf(p) && p.peer !== net.me; }) ? 'هناك لاعبان يلعبان الآن، انتظر حتى ينتهيا.' : 'بانتظار أخيك… قل له أن يفتح الرابط نفسه ويضغط «العب مع أخيك».'); }
+      var others = list.filter(function(p){ return duelOf(p) && p.peer !== net.me; }), hosts = others.filter(function(p){ return duelOf(p).h; });
+      if (net.host && hosts.some(function(p){ return p.peer < net.me; })){ var kk = net.key; quitNet(); lobby('الاسم «' + kk + '» يستعمله لاعب آخر الآن. غيّر اسمك قليلاً وافتح لعبتك من جديد.'); return; }
+      var fit = (net.host ? others.filter(function(p){ return !duelOf(p).h; }) : hosts), free = fit.filter(function(p){ var d = duelOf(p); return d.v === VER && (!d.o || d.o === net.me); }).sort(function(a, b){ return a.peer < b.peer ? -1 : 1; });
+      if (free.length){ net.op = free[0].peer; op = free[0]; net.round = 1; hello(); lobby('وجدنا ' + String(duelOf(op).n || 'رفيقك').slice(0,16) + '، تبدأ المعركة…'); }
+      else if (fit.some(function(p){ return duelOf(p).v !== VER; })) lobby('عند أحدكما نسخة قديمة. أغلقا اللعبة وافتحاها من جديد.');
+      else if (!net.host && fit.length) lobby('صاحب هذه اللعبة يلعب الآن مع لاعب آخر. انتظر حتى ينتهي.');
+      else waiting(); }
     var od = duelOf(op); if (!op || !od || od.o !== net.me) return;
-    if (od.r === net.round && (state === 'lobby' || (state === 'over' && net.again))){ net.again = false; begin('net', op.peer < net.me ? 1 : 0, String(od.n || 'لاعب').slice(0,16), countryByCode(String(od.f)) || COUNTRIES[0]); }
+    if (od.r === net.round && (state === 'lobby' || (state === 'over' && net.again))){ net.again = false; begin('net', net.host ? 0 : 1, String(od.n || 'لاعب').slice(0,16), countryByCode(String(od.f)) || COUNTRIES[0], net.host ? mapPick : clamp(Math.round(num(od.m, 0, MAPS.length-1)), 0, MAPS.length-1)); }
     if (state === 'over' && !net.again && od.r === net.round+1) el.res2.textContent = foe.name + ' يريد جولة ثانية!';
     var g = op.presence.g; if (g && typeof g === 'object' && Array.isArray(g.u) && g.u.length === NU*8 && vs === 'net' && foe && state !== 'lobby' && g.n === W.rd) hear(g);
   }
@@ -20487,7 +20729,7 @@ var DUEL = (function(){
     var t = num(g.t, 0, 1e12); if (t === net.lastT) return; var now = performance.now(); net.lastT = t; net.lastAt = now;
     var off = now-t; if (net.off === null) net.off = off; var late = off-net.off; net.off += late < 0 ? late*0.2 : Math.min(late, 60)*0.01; net.jit = Math.max((net.jit||40)*0.985, Math.min(260, Math.abs(late)+30));
     net.buf.push({ t:t, u:g.u.map(function(v){ return num(v, -4000, 4000); }) }); if (net.buf.length > 20) net.buf.shift();
-    foe.cap = num(g.c, 0, 1); foe.cont = !!g.x; foe.ride = g.r === 'car' || g.r === 'heli' ? g.r : ''; if (g.l) foe.lost = true;
+    foe.cap = num(g.c, 0, 1); foe.men = Math.round(num(g.m, 0, MEN)); foe.shut = !!g.s; foe.cont = !!g.x; foe.ride = g.r === 'car' || g.r === 'heli' ? g.r : ''; if (g.l && !M.mid) foe.lost = true; if (M.mid && me.side === 1 && Array.isArray(g.b)){ mid.p = num(g.b[0], -1, 1); mid.own = Math.round(num(g.b[1], -1, 1)); mid.s = [num(g.b[2], 0, 999), num(g.b[3], 0, 999)]; mid.cont = !!g.b[4]; }
     if (Array.isArray(g.d) && state === 'play') me.units.forEach(function(u, i){ var v = num(g.d[i], 0, 1e7), dl = v-(net.seen[i]||0); if (dl > 0){ net.seen[i] = v; hurt(u, dl); } });
     if (Array.isArray(g.e)) g.e.forEach(function(e){ if (!Array.isArray(e) || !(e[0] > net.exSeen) || 'nrj'.indexOf(e[1]) < 0) return; net.exSeen = +e[0]; var q = e.slice(2,8).map(function(n){ return num(n, -100, 100); }); if (q.length === 6) showThrow(foe, e[1], q.slice(0,3), q.slice(3)); });
   }
@@ -20497,63 +20739,67 @@ var DUEL = (function(){
     foe.units.forEach(function(u, j){ var o = j*8, p = a.u, q = n.u, ox = u.x, oz = u.z, far = Math.abs(p[o]-q[o])+Math.abs(p[o+2]-q[o+2]) > 200, kk = far ? 1 : k;
       if (u.kind !== 'tower'){ u.x = lerp(p[o], q[o], kk)/20; u.y = lerp(p[o+1], q[o+1], kk)/20; u.z = lerp(p[o+2], q[o+2], kk)/20; }
       u.yaw = angleLerp(p[o+3]/100, q[o+3]/100, kk); var g = angleLerp(p[o+4]/100, q[o+4]/100, kk); if (u.kind === 'car') u.gun = g; else u.pitch = g;
-      var vx = (u.x-ox)/Math.max(dt,0.001), vz = (u.z-oz)/Math.max(dt,0.001); if (Math.hypot(vx,vz) > 40){ vx = vz = 0; } var kv = Math.min(1, dt*9); u.mvx = lerp(u.mvx, vx, kv); u.mvz = lerp(u.mvz, vz, kv); u.spd = Math.hypot(u.mvx, u.mvz); if (u.s) u.s.air = u.y > 0.05;
-      var hp = L.u[o+5]; if (hp < u.hp) u.hurtT = 0; u.hp = clamp(hp, 0, u.max); u.fl = L.u[o+7]&1; var dead = !!(L.u[o+7]&2);
+      var vx = (u.x-ox)/Math.max(dt,0.001), vz = (u.z-oz)/Math.max(dt,0.001); if (Math.hypot(vx,vz) > 40){ vx = vz = 0; } var kv = Math.min(1, dt*9); u.mvx = lerp(u.mvx, vx, kv); u.mvz = lerp(u.mvz, vz, kv); u.spd = Math.hypot(u.mvx, u.mvz); if (u.s) u.s.air = u.y > 0.05 && Math.abs(u.y-TOP) > 0.06;
+      var hp = L.u[o+5]; if (hp < u.hp) u.hurtT = 0; u.hp = clamp(hp, 0, u.max); u.fl = L.u[o+7]&1; u.climb = L.u[o+7]&4 ? 1 : 0; u.duck = L.u[o+7]&8 ? 1 : 0; var dead = !!(L.u[o+7]&2);
       if (dead && !u.dead){ u.dead = true; u.deadT = 0; died(u); } else if (!dead && u.dead){ u.dead = false; u.deadT = 0; if (u.s) resetSoldierPose(u.s); u.root.visible = true; } if (u.dead) u.deadT += dt;
       var sh = L.u[o+6]; if (u.shSeen === undefined) u.shSeen = sh; if (sh !== u.shSeen){ u.shSeen = sh; if (!u.dead){ var an = u.kind === 'car' ? u.gun : u.yaw, hy = u.kind === 'tower' ? 5.4 : u.kind === 'car' ? 2.4 : u.y+1.4, pt = u.kind === 'car' ? 0 : u.pitch, r = 45, tx = u.x+Math.sin(an)*Math.cos(pt)*r, ty = hy+Math.sin(pt)*r, tz = u.z+Math.cos(an)*Math.cos(pt)*r, w = wallHit(u.x, hy, u.z, tx, ty, tz); if (u.kind !== 'tower') flashShot(u, u.x+(tx-u.x)*w, hy+(ty-hy)*w, u.z+(tz-u.z)*w); else flashShot(u, tx, ty, tz); } } });
   }
-  /* outside Claude: a direct line between the two phones. The first one to arrive waits under a fixed name, the second one calls it. */
-  function lineRoom(){
+  /* outside Claude: a direct line between the two phones. The one who opens the game waits under its name, the friend calls that name. */
+  function lineRoom(key, host){
     return new Promise(function(ok, no){
       function go(){
-        var name = 'baseraid-duel-' + (location.host + location.pathname.replace(/index\.html$/, '')).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''), opt = window.__peerOpt || {};
-        var self = Math.random().toString(36).slice(2, 12), mine = {}, them = {}, subs = [], peer = null, conn = null, seqOut = 0, dead = false, opened = false, timer = 0;
+        var name = 'baseraid-' + key + '-' + (location.host + location.pathname.replace(/index\.html$/, '')).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''), opt = window.__peerOpt || {};
+        var self = Math.random().toString(36).slice(2, 12), mine = {}, them = {}, subs = [], peer = null, conn = null, seqOut = 0, dead = false, opened = false, timer = 0, tries = 0, beat = 0;
         function list(){ return [{ peer:self, sameTab:true, isMe:true, kind:'viewer', presence:mine }].concat(Object.keys(them).map(function(k){ return them[k].p; })); }
-        function tell(){ var l = list(); subs.forEach(function(f){ f({ peers:l }); }); }
+        function tell(){ if (dead) return; var l = list(); subs.forEach(function(f){ f({ peers:l }); }); }
         function push(){ if (conn && conn.open){ try { conn.send({ i:self, q:++seqOut, p:mine }); } catch(e){} } }
-        function lost(c){ if (c !== conn) return; conn = null; them = {}; tell(); if (!peer || peer.destroyed || !peer.host) again(600); }
+        function lost(c){ if (c !== conn) return; conn = null; them = {}; tell(); if (!host || !peer || peer.destroyed) again(600); }
         function use(c){
-          c.on('data', function(m){ if (c !== conn || !m || typeof m.i !== 'string' || m.i.length > 20 || !m.p || typeof m.p !== 'object') return; var t = them[m.i]; if (t && !(m.q > t.q)) return; if (!t) them = {};
+          c.on('data', function(m){ if (m && m.busy && !host){ busy = Date.now(); lobbyIf('صاحب هذه اللعبة يلعب الآن مع لاعب آخر. انتظر حتى ينتهي.'); return; } if (c !== conn || !m || typeof m.i !== 'string' || m.i.length > 20 || !m.p || typeof m.p !== 'object') return; var t = them[m.i]; if (t && !(m.q > t.q)) return; if (!t) them = {};
             them[m.i] = { q:+m.q || 0, at:Date.now(), p:{ peer:m.i, sameTab:false, isMe:false, kind:'viewer', presence:m.p } }; tell(); });
-          c.on('open', function(){ if (conn && conn !== c && conn.open){ c.close(); return; } conn = c; push(); }); c.on('close', function(){ lost(c); }); c.on('error', function(){ lost(c); });
+          c.on('open', function(){ if (dead){ c.close(); return; } if (conn && conn !== c && conn.open){ try { c.send({ busy:1 }); } catch(e){} setTimeout(function(){ c.close(); }, 700); return; } conn = c; push(); }); c.on('close', function(){ lost(c); }); c.on('error', function(){ lost(c); });
         }
-        function again(ms){ clearTimeout(timer); timer = setTimeout(claim, ms); }
-        function claim(){ if (conn && conn.open) return; if (peer) try { peer.destroy(); } catch(e){} var p = peer = new window.Peer(name, opt); p.host = true;
-          p.on('open', function(){ if (!opened){ opened = true; ok(room); } }); p.on('connection', use); p.on('disconnected', function(){ if (p === peer && !p.destroyed && p.host) setTimeout(function(){ if (p === peer && !p.destroyed) try { p.reconnect(); } catch(e){} }, 1500); });
-          p.on('error', function(e){ if (p !== peer) return; if (e.type === 'unavailable-id') call(); else if (!opened){ dead = true; no(e); } else if (!conn) again(3000); }); }
-        function call(){ if (peer) try { peer.destroy(); } catch(e){} var p = peer = new window.Peer(opt); p.host = false;
+        var busy = 0; function lobbyIf(t){ if (!dead && state === 'lobby') lobby(t); }
+        function again(ms){ clearTimeout(timer); if (!dead) timer = setTimeout(host ? claim : call, ms); }
+        function bad(e){ dead = true; clearTimeout(timer); clearInterval(beat); if (peer) try { peer.destroy(); } catch(x){} no(e); }
+        function claim(){ if (dead || (conn && conn.open)) return; if (peer) try { peer.destroy(); } catch(e){} var p = peer = new window.Peer(name, opt);
+          p.on('open', function(){ if (!opened){ opened = true; ok(room); } }); p.on('connection', use); p.on('disconnected', function(){ if (p === peer && !p.destroyed && !dead) setTimeout(function(){ if (p === peer && !p.destroyed && !dead) try { p.reconnect(); } catch(e){} }, 1500); });
+          p.on('error', function(e){ if (p !== peer || dead) return; if (e.type === 'unavailable-id'){ if (!opened && ++tries > 3) bad({ type:'taken' }); else again(2500); } else if (!opened) bad(e); else if (!conn) again(3000); }); }
+        function call(){ if (dead || (conn && conn.open)) return; if (peer) try { peer.destroy(); } catch(e){} var p = peer = new window.Peer(opt);
           p.on('open', function(){ if (!opened){ opened = true; ok(room); } var c = p.connect(name, { serialization:'json', reliable:false }); use(c); setTimeout(function(){ if (p === peer && !(conn && conn.open)) again(800 + Math.random()*1500); }, 9000); });
-          p.on('error', function(e){ if (p !== peer) return; if (e.type === 'peer-unavailable') again(1500 + Math.random()*1500); else if (!opened){ dead = true; no(e); } else if (!conn) again(3000); }); }
-        setInterval(function(){ var k = Object.keys(them)[0]; if (k && Date.now() - them[k].at > 30000 && conn){ var c = conn; c.close(); lost(c); } }, 4000);
+          p.on('error', function(e){ if (p !== peer || dead) return; if (e.type === 'peer-unavailable'){ if (Date.now()-busy > 6000) tell(); again(1500 + Math.random()*1500); } else if (!opened) bad(e); else if (!conn) again(3000); }); }
+        beat = setInterval(function(){ var k = Object.keys(them)[0]; if (k && Date.now() - them[k].at > 30000 && conn){ var c = conn; c.close(); lost(c); } }, 4000);
         window.addEventListener('pagehide', function(){ if (peer) try { peer.destroy(); } catch(e){} });
-        var room = { presence:function(x){ for (var k in x) if (x[k] === null) delete mine[k]; else mine[k] = x[k]; mine = Object.assign({}, mine); push(); return Promise.resolve(); }, peers:list, onPeers:function(f){ subs.push(f); setTimeout(tell, 0); return function(){ subs = subs.filter(function(g){ return g !== f; }); }; } };
-        claim();
+        var room = { presence:function(x){ for (var k in x) if (x[k] === null) delete mine[k]; else mine[k] = x[k]; mine = Object.assign({}, mine); push(); return Promise.resolve(); }, peers:list, onPeers:function(f){ subs.push(f); setTimeout(tell, 0); return function(){ subs = subs.filter(function(g){ return g !== f; }); }; },
+          leave:function(){ dead = true; clearTimeout(timer); clearInterval(beat); if (peer) try { peer.destroy(); } catch(e){} } };
+        if (host) claim(); else call();
       }
       if (window.Peer) return go();
       var s = document.createElement('script'); s.src = 'data/peerjs.min.js'; s.onload = go; s.onerror = no; document.head.appendChild(s);
     });
   }
-  function connect(){
-    if (net.room || net.busy) return; net.busy = true; lobby('جارٍ الاتصال…');
-    var cl = window.claude, fail = function(){ net.busy = false; if (state === 'lobby') lobby('تعذّر الاتصال. افتح اللعبة من تطبيق Claude أو من موقع claude.ai وأنت مسجّل الدخول، ثم جرّب ثانية. تقدر الآن أن تتدرّب ضد الكمبيوتر.'); };
-    var inside = cl && cl.use; if (!inside) fail = function(){ net.busy = false; el.find.disabled = false; if (state === 'lobby') lobby('تعذّر الاتصال. تأكد من الإنترنت ثم اضغط «ابحث عن أخي» مرة ثانية.'); };
-    (inside ? cl.use('room') : lineRoom()).then(function(r){ if (!r) return fail(); net.room = r; net.busy = false; hello(); net.un = r.onPeers(peers, function(){ net.room = null; fail(); }); }).catch(fail);
+  function connect(host, name){
+    quitNet(); net.want = true; net.host = host; net.key = name; var tk = net.tk = {}, key = code(name); net.me = null; joining(true); lobby(host ? 'جارٍ فتح لعبتك…' : 'جارٍ البحث عن «' + name + '»…');
+    var cl = window.claude, inside = cl && cl.use;
+    function fail(e){ if (net.tk !== tk) return; quitNet(); if (state !== 'lobby') return; lobby(e && e.type === 'taken' ? 'الاسم «' + name + '» يستعمله لاعب آخر الآن. غيّر اسمك قليلاً وافتح لعبتك من جديد.' : inside ? 'تعذّر الاتصال. افتح اللعبة من تطبيق Claude أو من موقع claude.ai وأنت مسجّل الدخول، ثم جرّب ثانية.' : 'تعذّر الاتصال. تأكد من الإنترنت ثم جرّب مرة ثانية.'); }
+    (inside ? Promise.resolve(cl.use('room')).then(function(r){ return r ? r.join(key) : null; }) : lineRoom(key, host)).then(function(r){ if (!r) return fail(); if (net.tk !== tk){ try { r.leave(); } catch(e){} return; } net.room = r; hello(); waiting(); net.un = r.onPeers(function(ch){ if (net.tk === tk) peers(ch); }, function(){ fail(); }); }).catch(fail);
   }
+  function joining(v){ [el.host, el.find, el.bot, el.name, el.pal].forEach(function(n){ n.disabled = v; }); ui.querySelectorAll('[data-m]').forEach(function(n){ n.disabled = v; }); el.stop.hidden = !v; }
 
   /* ---------- match flow ---------- */
   function clearMatch(){ teams.forEach(dropTeam); teams = []; me = foe = null; flying.forEach(function(f){ DS.remove(f.m); }); flying = []; strikes.forEach(function(s){ DS.remove(s.j); }); strikes = []; fx.forEach(function(e){ DS.remove(e.s); e.s.material.dispose(); }); fx = []; fields = {}; }
-  function begin(mode, side, name, country){
-    vs = mode; clearMatch(); W.rd = net.round;
-    me = newTeam(side, true, true, heroName || 'أنت', selectedCountry); foe = newTeam(1-side, false, mode === 'bot', name, country); teams = [me, foe];
-    Object.assign(W, { mag:30, rl:0, cd:0, nade:4, rk:0, jet:0, respawn:0 }); C.yaw = me.k > 0 ? Math.PI : 0; C.pitch = 0.12; C.k = 1; I.aim = false; I.fire = false; exList = []; seq = 0;
+  function begin(mode, side, name, country, map){
+    if (E.on) eClose(); if (map !== undefined) loadMap(map); vs = mode; clearMatch(); W.rd = net.round;
+    me = newTeam(side, true, true, heroName || 'أنت', selectedCountry); foe = newTeam(1-side, false, mode === 'bot', name, country); teams = [me, foe]; midStart();
+    Object.assign(W, { mag:30, rl:0, cd:0, nade:4, rk:0, jet:0, respawn:0 }); C.yaw = me.k > 0 ? Math.PI : 0; C.pitch = 0.12; C.k = 1; I.aim = I.fire = I.duck = I.run = I.ready = false; C.zoom = 0; el.aim.classList.remove('sel'); el.duck.classList.remove('sel'); el.cr.style.opacity = 1; runMark(); exList = []; seq = 0;
     Object.assign(net, { buf:[], off:null, jit:40, dly:140, seen:[], exSeen:0, lastT:0, lastAt:performance.now() });
-    el.me.textContent = heroName || 'أنت'; el.foe.textContent = name; order('follow'); show2('lobby', false); show2('over', false); show2('play', true);
-    state = 'count'; W.count = 3.9; W.beep = 4; say('احمِ علمك، واسيطر على قاعدة ' + name);
+    el.me.textContent = el.foe.textContent = ''; order('follow'); show2('lobby', false); show2('over', false); show2('play', true);
+    state = 'count'; W.count = 3.9; W.beep = 4; say(M.mid ? 'اوصل إلى القاعدة الوسطى واحتلها قبل ' + name : 'اقضِ على جنود ' + name + ' المئة، ثم سيطر على علمه');
   }
   function finish(how){
-    if (state === 'over') return; state = 'over'; I.fire = false; var win = how === 'win' || how === 'left';
+    if (state === 'over') return; if (E.on) eClose(); state = 'over'; I.fire = false; var win = how === 'win' || how === 'left';
     el.res.textContent = how === 'draw' ? 'تعادل!' : win ? 'انتصرت!' : 'خسرت هذه الجولة'; el.res.style.color = win ? '#ffd98a' : '#ffb3a0';
-    el.res2.textContent = how === 'left' ? 'خرج ' + foe.name + ' من المعركة.' : how === 'draw' ? 'سقطت القاعدتان في اللحظة نفسها.' : win ? 'سيطرت على قاعدة ' + foe.name + '.' : foe.name + ' سيطر على قاعدتك.';
+    el.res2.textContent = how === 'left' ? 'خرج ' + foe.name + ' من المعركة.' : how === 'draw' ? 'سقطت القاعدتان في اللحظة نفسها.' : M.mid ? (win ? 'احتللت القاعدة الوسطى وثبتّ فيها.' : foe.name + ' احتل القاعدة الوسطى وثبت فيها.') : win ? 'سيطرت على قاعدة ' + foe.name + '.' : foe.name + ' سيطر على قاعدتك.';
     el.again.disabled = how === 'left' && vs === 'net'; el.again.textContent = 'جولة ثانية'; show2('over', true); if (win) sfx.win(); else sfx.lose();
   }
   function order(o){ if (!me) return; me.order = o; ['follow','defend','attack'].forEach(function(n){ el[n].classList.toggle('sel', n === o); }); }
@@ -20566,24 +20812,27 @@ var DUEL = (function(){
       if (vs === 'net'){ var q = performance.now()-net.lastAt; el.wait.textContent = q > 2500 ? 'اللاعب الآخر غير متصل… ننتظره' : ''; if (q > 25000) finish('left'); }
     }
     if (!foe.local) stepRemote(dt);
-    stepThings(dt); updateParticles(dt); updateTracers(dt);
+    stepMid(dt); stepThings(dt); updateParticles(dt); updateTracers(dt);
     teams.forEach(function(t){ t.units.forEach(function(u){ draw(u, dt); }); t.flag.position.y = 9.6 - 7.6*t.cap; t.flag.rotation.y = Math.sin(tNow*1.3)*0.22; var p = t.flag.geometry.attributes.position; for (var i=0;i<p.count;i++) p.setZ(i, Math.sin(tNow*5 + p.getX(i)*1.7)*0.13*(p.getX(i)+1.7)/3.4); p.needsUpdate = true; });
     camStep(dt); hud(dt);
   }
   var hudT = 0;
   function hud(dt){
+    if (E.on) return;
     el.red.style.opacity = Math.max(0, (+el.red.style.opacity||0)-dt*1.4); el.mark.style.opacity = Math.max(0, (+el.mark.style.opacity||0)-dt*6);
     if ((hudT -= dt) > 0) return; hudT = 0.1; var h = me.units[0], v = me.ride === 'car' ? me.units[N_CAR] : me.ride === 'heli' ? me.units[N_HELI] : h;
     el.hp.style.width = Math.max(0, v.hp/v.max*100) + '%'; el.hpn.textContent = (me.ride === 'car' ? 'السيارة ' : me.ride === 'heli' ? 'المروحية ' : 'صحتك ') + Math.max(0, Math.ceil(v.hp/v.max*100)) + '%';
-    el.ammo.textContent = me.ride ? 'رشاش' : W.rl > 0 ? 'تلقيم…' : 'الطلقات ' + W.mag; el.capme.style.width = (100-me.cap*100) + '%'; el.capfoe.style.width = (100-foe.cap*100) + '%';
-    el.nade.lastChild.textContent = me.ride === 'heli' ? (W.rk > 0 ? '…' : 'صاروخ') : 'قنبلة ' + W.nade; el.nade.hidden = me.ride === 'car'; el.jump.hidden = el.rel.hidden = el.aim.hidden = !!me.ride; el.up.hidden = el.down.hidden = me.ride !== 'heli';
-    var c = me.ride ? 1 : h.dead ? null : nearRide(); el.ride.hidden = !c; el.ride.classList.toggle('in', !!me.ride); el.ride.textContent = me.ride ? 'اخرج' : c && c.kind === 'car' ? 'اركب السيارة' : 'اركب المروحية';
+    el.ammo.textContent = me.ride ? 'رشاش' : W.rl > 0 ? 'تلقيم…' : 'الطلقات ' + W.mag; [[me,el.me,el.capme],[foe,el.foe,el.capfoe]].forEach(function(q){ var hs = mid.s[q[0].side]; q[1].textContent = q[0].name + (M.mid ? ': ' + q[0].men + ' جندي، ' + Math.min(100, Math.floor(hs/HOLD*100)) + '%' : q[0].men > 0 ? ': ' + q[0].men + ' جندي' : ': العلم مكشوف'); q[2].style.width = (M.mid ? Math.min(100, hs/HOLD*100) : q[0].men > 0 ? q[0].men/MEN*100 : 100-q[0].cap*100) + '%'; });
+    el.nade.lastChild.textContent = me.ride === 'heli' ? (W.rk > 0 ? '…' : 'صاروخ') : 'قنبلة ' + W.nade; el.nade.hidden = me.ride === 'car'; el.jump.hidden = el.rel.hidden = el.aim.hidden = el.duck.hidden = el.run.hidden = !!me.ride; el.up.hidden = el.down.hidden = me.ride !== 'heli';
+    var c = me.ride ? 1 : h.dead ? null : h.up ? { kind:'down' } : nearRide() || (nearDoor() ? { kind:'up' } : null); el.ride.hidden = !c; el.ride.classList.toggle('in', !!me.ride); el.ride.textContent = me.ride ? 'اخرج' : !c ? '' : c.kind === 'up' ? 'اصعد إلى السطح' : c.kind === 'down' ? 'انزل' : c.kind === 'car' ? 'اركب السيارة' : 'اركب المروحية';
+    var nb = state === 'play' ? nearBld() : null; if (nb !== W.bld){ W.bld = nb; el.pick.hidden = true; } el.roof.hidden = !nb || !el.pick.hidden; if (nb){ var up = onRoof(me, nb).length; el.roof.textContent = 'اطلع جنود (' + up + ')'; el.pick.querySelectorAll('[data-n]').forEach(function(q){ q.classList.toggle('sel', +q.getAttribute('data-n') === up); }); }
     el.jet.textContent = W.jet > 0 ? 'الطائرة ' + Math.ceil(W.jet) : 'اطلب الطائرة'; el.jet.classList.toggle('off', W.jet > 0);
     if (h.dead && state === 'play') el.big.textContent = 'ترجع بعد ' + Math.ceil(W.respawn); else if (state === 'play' && /^ترجع/.test(el.big.textContent)) el.big.textContent = '';
-    var a = ''; if (me.cap > 0.01){ a = me.cont ? 'العدو داخل دائرة علمك!' : 'العدو يسيطر على قاعدتك! ارجع واطرده'; if (tNow > capSnd){ capSnd = tNow+3; sfx.alarm(); } } else if (foe.cont) a = 'اطرد جنوده من الدائرة لتسيطر'; else if (foe.cap > 0.01) a = 'تسيطر على القاعدة… ابقَ في الدائرة'; el.alert.textContent = a;
+    var a = '', inM = dist2D(h.x, h.z, 0, 0) < CAPR; if (M.mid) a = mid.cont ? 'القتال داخل القاعدة! أخرج العدو منها' : mid.own === me.k ? (mid.p*me.k < 0.99 ? 'العدو يأخذ منك القاعدة! ارجع إليها' : 'القاعدة لك، اثبت حتى 100%') : inM && !h.dead ? 'تحتل القاعدة… ابقَ في الدائرة' : mid.own ? 'القاعدة مع العدو، استرجعها' : ''; else if (me.cap > 0.01){ a = me.cont ? 'العدو داخل دائرة علمك!' : 'العدو يسيطر على قاعدتك! ارجع واطرده'; if (tNow > capSnd){ capSnd = tNow+3; sfx.alarm(); } } else if (foe.shut && dist2D(h.x, h.z, 0, HQZ*foe.k) < CAPR+2) a = 'العلم محمي: بقي عنده ' + foe.men + ' جندي'; else if (foe.men <= 0 && !foe.cont && foe.cap < 0.01) a = 'انتهى جنوده! ادخل دائرة علمه وسيطر على القاعدة'; else if (me.men <= 0 && me.cap < 0.01) a = 'انتهى جنودك! احمِ علمك بنفسك'; else if (foe.cont) a = 'اطرد جنوده من الدائرة لتسيطر'; else if (foe.cap > 0.01) a = 'تسيطر على القاعدة… ابقَ في الدائرة'; el.alert.textContent = a;
     var g = el.map.getContext('2d'), Wd = 150, Hd = 150, S = 0.77, sx = Math.sin(C.yaw), cz = Math.cos(C.yaw); g.clearRect(0,0,Wd,Hd); g.save(); g.beginPath(); g.arc(75,75,74,0,7); g.clip(); g.fillStyle = 'rgba(12,22,40,.62)'; g.fillRect(0,0,Wd,Hd);
     function P(x, z){ var dx = x-v.x, dz = z-v.z; return [75 + (-dx*cz + dz*sx)*S*1.35, 75 - (dx*sx + dz*cz)*S*1.35]; }
-    g.fillStyle = 'rgba(220,200,160,.34)'; boxes.forEach(function(b){ var a = P(b.x1,b.z1), q = P(b.x2,b.z1), r = P(b.x2,b.z2), s = P(b.x1,b.z2); g.beginPath(); g.moveTo(a[0],a[1]); g.lineTo(q[0],q[1]); g.lineTo(r[0],r[1]); g.lineTo(s[0],s[1]); g.fill(); });
+    g.fillStyle = 'rgba(220,200,160,.34)'; boxes.forEach(function(b){ if (b.b > 0 || Math.abs((b.x1+b.x2)/2-v.x)+Math.abs((b.z1+b.z2)/2-v.z) > 130) return; var a = P(b.x1,b.z1), q = P(b.x2,b.z1), r = P(b.x2,b.z2), s = P(b.x1,b.z2); g.beginPath(); g.moveTo(a[0],a[1]); g.lineTo(q[0],q[1]); g.lineTo(r[0],r[1]); g.lineTo(s[0],s[1]); g.fill(); });
+    if (M.mid){ var mf = P(0,0), mx = mf[0]-75, my = mf[1]-75, ml = Math.hypot(mx,my); if (ml > 62) mf = [75+mx/ml*62, 75+my/ml*62]; g.fillStyle = !mid.own ? '#fff1d6' : mid.own === me.k ? '#59c2ff' : '#ff5a40'; g.beginPath(); g.arc(mf[0], mf[1], 8, 0, 7); g.fill(); }
     teams.forEach(function(t){ var col = t.mine ? '#59c2ff' : '#ff5a40', f = P(0, HQZ*t.k), dx = f[0]-75, dy = f[1]-75, l = Math.hypot(dx,dy); if (l > 64){ f = [75+dx/l*64, 75+dy/l*64]; } g.strokeStyle = col; g.lineWidth = 3; g.beginPath(); g.arc(f[0], f[1], 7, 0, 7); g.stroke();
       t.units.forEach(function(u){ if (gone(u)) return; if (!t.mine && dist2D(u.x,u.z,v.x,v.z) > 48) return; var p = P(u.x,u.z); g.fillStyle = col; if (u.s){ g.beginPath(); g.arc(p[0],p[1],u.kind === 'hero' ? 4.4 : 3,0,7); g.fill(); } else g.fillRect(p[0]-4,p[1]-4,8,8); }); });
     g.fillStyle = '#fff'; g.beginPath(); g.moveTo(75,66); g.lineTo(80,80); g.lineTo(70,80); g.fill(); g.restore();
@@ -20593,67 +20842,118 @@ var DUEL = (function(){
   function lobby(t){ el.lmsg.textContent = t; }
   function show2(n, v){ el[n].hidden = !v; }
 
+  /* ---------- size, shade and place of everything on the screen; remembered on this phone ---------- */
+  var KEYS = { fire:'نار', nade:'القنبلة', rel:'تلقيم', aim:'المنظار', jump:'قفز', duck:'قرفصة', up:'فوق', down:'تحت', run:'اركض', joy:'عصا المشي', map:'الخريطة', ord:'أوامر الجنود', bars:'عدد الجنود', rt:'أزرار الزاوية', st:'الصحة والطلقات', ride:'زر الركوب والصعود', roof:'جنود السطح' };
+  var ORG = { map:'0 0', ord:'0 0', rt:'100% 0', bars:'50% 0', st:'50% 100%', ride:'50% 100%', roof:'50% 100%', joy:'0 100%', run:'50% 100%' };
+  var E = { on:false, pick:null, heli:false, drag:null, g:{ s:1, a:50 }, it:{} };
+  function eLoad(){ try { var q = JSON.parse(localStorage.getItem('baseraid_duel_ui')); if (q && q.g){ E.g = { s:num(q.g.s, 0.5, 2), a:num(q.g.a, 0, 100) }; for (var k in KEYS) if (q.it && q.it[k]){ var o = q.it[k], n = E.it[k] = {}; if (o.s !== undefined) n.s = num(o.s, 0.5, 2.5); if (o.a !== undefined) n.a = num(o.a, 0, 100); if (o.x !== undefined){ n.x = num(o.x, -900, 900); n.y = num(o.y, -900, 900); } } } } catch(e){} }
+  function eSave(){ try { localStorage.setItem('baseraid_duel_ui', JSON.stringify({ g:E.g, it:E.it })); } catch(e){} }
+  function eGet(k){ var i = E.it[k]||{}; return { s:(i.s||1)*E.g.s, a:i.a === undefined ? E.g.a : i.a, x:i.x||0, y:i.y||0 }; }
+  function eApply(){
+    for (var k in KEYS){ var n = el[k], v = eGet(k); if (!n) continue; n.style.transformOrigin = ORG[k] || '50% 50%'; n.style.scale = v.s === 1 ? '' : v.s.toFixed(3); n.style.translate = v.x || v.y ? v.x + 'px ' + v.y + 'px' : '';
+      n.style.opacity = v.a < 50 ? (0.12 + 0.88*v.a/50).toFixed(2) : ''; if (v.a > 50) n.style.setProperty('--ba', (0.66 + 0.34*(v.a-50)/50).toFixed(2)); else n.style.removeProperty('--ba'); n.classList.toggle('pk', E.on && E.pick === k); }
+    if (!E.on) return; var p = E.pick, g = p ? eGet(p) : E.g; el.ename.textContent = p ? KEYS[p] : 'كل الأزرار معاً'; el.sv.textContent = Math.round((p ? (E.it[p]||{}).s||1 : g.s)*100) + '%'; el.av.textContent = Math.round(g.a) + '%'; el.eall.classList.toggle('sel', !p); el.ehel.classList.toggle('sel', E.heli);
+  }
+  function eShow(){ ['up','down'].forEach(function(k){ el[k].hidden = !E.heli; }); ['aim','duck','jump','rel','run'].forEach(function(k){ el[k].hidden = E.heli; }); ['fire','nade','ride','roof'].forEach(function(k){ el[k].hidden = false; }); el.pick.hidden = true; el.ride.classList.remove('in'); el.ride.textContent = 'اركب / اصعد'; el.roof.textContent = 'اطلع جنود'; }
+  function eOpen(){ E.on = true; E.pick = null; E.heli = !!(me && me.ride === 'heli'); I.fire = I.up = I.down = false; I.jx = I.jy = 0; I.look = I.joy = null; el.knob.style.transform = ''; if (me) stopRun(); ui.classList.add('ed'); show2('lobby', false); show2('play', true); show2('ep', true); if (!me){ el.me.textContent = 'أنت: 100 جندي'; el.foe.textContent = 'خصمك: 100 جندي'; el.hpn.textContent = 'صحتك 100%'; el.ammo.textContent = 'الطلقات 30'; el.jet.textContent = 'اطلب الطائرة'; } eShow(); eApply(); }
+  function eClose(){ E.on = false; E.pick = null; E.drag = null; ui.classList.remove('ed'); show2('ep', false); el.up.hidden = el.down.hidden = el.ride.hidden = el.roof.hidden = true; ['aim','duck','jump','rel','run'].forEach(function(k){ el[k].hidden = false; }); eApply(); eSave(); if (!me){ show2('play', false); show2('lobby', true); } }
+  function eStep(what, by){
+    if (E.pick){ var t = E.it[E.pick] = E.it[E.pick] || {}; if (what === 's') t.s = Math.round(clamp((t.s||1)+by*0.1, 0.5, 2.5)*10)/10; else t.a = clamp(eGet(E.pick).a+by*10, 0, 100); }
+    else if (what === 's') E.g.s = Math.round(clamp(E.g.s+by*0.1, 0.5, 2)*10)/10; else { E.g.a = clamp(E.g.a+by*10, 0, 100); for (var k in E.it) delete E.it[k].a; }
+    eApply(); eSave();
+  }
+  function eWire(){
+    for (var k in KEYS) if (el[k]) el[k].setAttribute('data-u', k);
+    function stop(e){ e.preventDefault(); e.stopImmediatePropagation(); }
+    el.play.addEventListener('pointerdown', function(e){ if (!E.on) return; stop(e); var n = e.target.closest && e.target.closest('[data-u]'); if (!n) return; var k = n.getAttribute('data-u'), v = eGet(k); E.pick = k; E.drag = { id:e.pointerId, k:k, x:e.clientX, y:e.clientY, ox:v.x, oy:v.y, far:false }; try { el.play.setPointerCapture(e.pointerId); } catch(x){} eApply(); }, true);
+    el.play.addEventListener('pointermove', function(e){ if (!E.on) return; stop(e); var g = E.drag; if (!g || g.id !== e.pointerId) return; var q = stageDelta(e.clientX-g.x, e.clientY-g.y); if (!g.far && Math.hypot(q.x, q.y) < 7) return; if (!g.far){ g.far = true; el.ep.style.opacity = 0.25; }
+      var n = el[g.k], w = viewW, h = viewH, t = E.it[g.k] = E.it[g.k] || {}, L = n.offsetLeft, T = n.offsetTop; t.x = Math.round(clamp(g.ox+q.x, -L-n.offsetWidth*0.4, w-L-n.offsetWidth*0.6)); t.y = Math.round(clamp(g.oy+q.y, -T-n.offsetHeight*0.4, h-T-n.offsetHeight*0.6)); eApply(); }, true);
+    ['pointerup','pointercancel'].forEach(function(t){ el.play.addEventListener(t, function(e){ if (!E.on) return; stop(e); E.drag = null; el.ep.style.opacity = ''; eSave(); }, true); });
+    function on1(n, f){ el[n].addEventListener('click', f); }
+    on1('sm', function(){ eStep('s', -1); }); on1('sp', function(){ eStep('s', 1); }); on1('am', function(){ eStep('a', -1); }); on1('ap', function(){ eStep('a', 1); }); on1('eall', function(){ E.pick = null; eApply(); }); on1('ehel', function(){ E.heli = !E.heli; E.pick = null; eShow(); eApply(); });
+    on1('erst', function(){ if (E.pick) delete E.it[E.pick]; else { E.g = { s:1, a:50 }; E.it = {}; } eApply(); eSave(); }); on1('eok', eClose); on1('edit0', eOpen); on1('gear', function(){ if (state === 'play' || state === 'count') eOpen(); }); el.gear.addEventListener('pointerdown', function(e){ if (!E.on) e.stopPropagation(); });
+    eLoad(); eApply();
+  }
+
   /* ---------- screen and controls ---------- */
   function makeUI(){
     ui = document.createElement('div'); ui.id = 'duel'; ui.hidden = true;
-    ui.innerHTML = '<style>#duel{position:fixed;inset:0;z-index:90;direction:rtl;font-family:Cairo,system-ui;color:#fff8ea;touch-action:none;--l:max(14px,env(safe-area-inset-left,0px));--r:max(14px,env(safe-area-inset-right,0px))}body.forcedLandscape #duel{--l:max(14px,env(safe-area-inset-top,0px));--r:max(20px,env(safe-area-inset-bottom,0px))}#duel [hidden],#duel[hidden]{display:none!important}#duel button{font:800 13px Cairo,system-ui;color:#fff8ea;background:rgba(12,22,40,.66);border:1px solid rgba(255,248,234,.38);border-radius:10px;touch-action:none;cursor:pointer;padding:0;user-select:none;-webkit-user-select:none}#duel button:focus-visible{outline:3px solid #ffb45c}#duel .pl{position:absolute;inset:0}#duel .pl>*{position:absolute}' +
-      '#duel .rb{border-radius:50%!important;width:58px;height:58px}#duel .rb.dn,#duel button.sel{background:#ffb45c!important;color:#16243c!important}#duel #dFire{width:82px;height:82px;right:calc(var(--r) + 22px);bottom:64px;background:rgba(214,112,44,.9);font-size:18px}#duel #dNade{right:calc(var(--r) + 116px);bottom:34px;font-size:11.5px}#duel #dJump{right:var(--r);bottom:6px;width:52px;height:52px}#duel #dRel{right:calc(var(--r) + 122px);bottom:102px;width:50px;height:50px;font-size:11.5px}#duel #dAim{right:calc(var(--r) + 30px);bottom:154px;width:54px;height:54px;font-size:12px}#duel #dUp{right:var(--r);bottom:156px}#duel #dDown{right:var(--r);bottom:2px;width:54px;height:54px}' +
-      '#duel #dJoy{left:calc(var(--l) + 14px);bottom:26px;width:118px;height:118px;border-radius:50%;background:rgba(12,22,40,.42);border:2px solid rgba(255,248,234,.4);touch-action:none}#duel #dKnob{position:absolute;left:50%;top:50%;width:50px;height:50px;margin:-25px;border-radius:50%;background:rgba(255,248,234,.72)}' +
-      '#duel .top{top:max(8px,env(safe-area-inset-top,0px));left:calc(var(--l) + 212px);right:calc(var(--r) + 190px);max-width:460px;margin:0 auto;display:flex;gap:8px;align-items:center}body.forcedLandscape #duel .top{top:8px}#duel .top>div{flex:1;min-width:0;background:rgba(12,22,40,.66);border-radius:8px;padding:3px 9px 6px;font-weight:800;font-size:13px}#duel .top b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#duel .bar{height:8px;border-radius:4px;background:rgba(0,0,0,.55);overflow:hidden}#duel .bar i{display:block;height:100%;width:100%;background:#59c2ff}#duel .bar i.e{background:#ff5a40}' +
-      '#duel #dMap{left:var(--l);top:10px;width:104px;height:104px}#duel .ord{left:calc(var(--l) + 112px);top:12px;display:flex;flex-direction:column;gap:5px}#duel .ord button{min-width:76px;height:32px;padding:0 8px}#duel .rt{right:var(--r);top:10px;display:flex;gap:6px}#duel .rt button{height:38px;padding:0 12px}#duel .off{opacity:.6}#duel .st{left:50%;bottom:10px;transform:translateX(-50%);width:190px;background:rgba(12,22,40,.66);border-radius:8px;padding:3px 10px 7px;font-weight:800;font-size:13px}#duel .st div:first-child{display:flex;justify-content:space-between}#duel .st i{background:#a9c46a}' +
-      '#duel #dRide{left:50%;bottom:66px;transform:translateX(-50%);height:44px;padding:0 20px;background:#ffb45c;color:#16243c;font-size:15px}#duel #dRide.in{left:calc(50% + 160px);bottom:10px;font-size:13px;height:40px;padding:0 14px}#duel .cr{left:50%;top:50%;width:22px;height:22px;margin:-11px;pointer-events:none;background:linear-gradient(#fff,#fff) 50% 0/2px 7px no-repeat,linear-gradient(#fff,#fff) 50% 100%/2px 7px no-repeat,linear-gradient(#fff,#fff) 0 50%/7px 2px no-repeat,linear-gradient(#fff,#fff) 100% 50%/7px 2px no-repeat;filter:drop-shadow(0 0 1px #000)}#duel .mk{left:50%;top:50%;width:26px;height:26px;margin:-13px;pointer-events:none;opacity:0;transform:rotate(45deg);background:linear-gradient(#ffb45c,#ffb45c) 50% 50%/3px 100% no-repeat,linear-gradient(#ffb45c,#ffb45c) 50% 50%/100% 3px no-repeat}' +
-      '#duel .tx{left:50%;transform:translateX(-50%);text-align:center;pointer-events:none;text-shadow:0 2px 5px #000,0 0 2px #000;font-weight:900;width:60%}#duel .red{inset:0;pointer-events:none;opacity:0;box-shadow:inset 0 0 90px 24px #c02a12}#duel .fd{right:var(--r);top:56px;pointer-events:none;font-weight:800;font-size:13px;text-shadow:0 1px 3px #000;text-align:right}' +
-      '#duel .sc{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(10,18,34,.84)}#duel .cd{width:min(92%,460px);max-height:94%;overflow:auto;text-align:center;touch-action:auto}#duel h2{font-size:30px;margin:0;line-height:1.3}#duel p{margin:6px 0 12px;font-weight:600;font-size:15px;line-height:1.6}#duel input{font:700 16px Cairo,system-ui;height:44px;width:220px;max-width:100%;text-align:center;border-radius:10px;border:1px solid rgba(255,248,234,.5);background:rgba(255,248,234,.12);color:#fff8ea}#duel .row{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:10px}#duel .row button{height:46px;padding:0 20px;font-size:15px}#duel .row .main{background:#ffb45c;color:#16243c;border-color:#ffb45c}#duel .row button:disabled{opacity:.45}</style>' +
-      '<div class="pl" data-e="play" hidden><div class="red" data-e="red"></div><div class="cr"></div><div class="mk" data-e="mark"></div><canvas id="dMap" data-e="map" width="150" height="150"></canvas>' +
-      '<div class="top"><div><b data-e="me"></b><div class="bar"><i data-e="capme"></i></div></div><div><b data-e="foe"></b><div class="bar"><i class="e" data-e="capfoe"></i></div></div></div>' +
+    var own = { dDuck:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="14" cy="5.500" r="2.300"/><path d="M12.500 9.500L9 14h6l-1.500 6M9 14l-3 6"/></svg>', dUp:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.400" stroke-linecap="round"><path d="M12 20V5M6 11l6-6 6 6"/></svg>', dDown:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.400" stroke-linecap="round"><path d="M12 4v15M6 13l6 6 6-6"/></svg>' };
+    function rb(id, key, from, text){ var s = from && $(from) && $(from).querySelector('svg'); return '<button class="rb" id="' + id + '" data-e="' + key + '" aria-label="' + text + '">' + (s ? s.outerHTML : own[id] || '') + '<span>' + text + '</span></button>'; }
+    ui.innerHTML = '<style>#duel{position:fixed;inset:0;z-index:90;direction:rtl;font-family:Cairo,system-ui;color:#fff8ea;touch-action:none;--l:max(14px,env(safe-area-inset-left,0px));--r:max(14px,env(safe-area-inset-right,0px))}body.forcedLandscape #duel{--l:max(14px,env(safe-area-inset-top,0px));--r:max(20px,env(safe-area-inset-bottom,0px))}#duel [hidden],#duel[hidden]{display:none!important}#duel button{font:800 13px Cairo,system-ui;color:#fff8ea;background:rgba(12,22,40,var(--ba,.66));border:1px solid rgba(255,248,234,.38);border-radius:10px;touch-action:none;cursor:pointer;padding:0;user-select:none;-webkit-user-select:none}#duel button:focus-visible{outline:3px solid #ffb45c}#duel .pl{position:absolute;inset:0}#duel .pl>*{position:absolute}' +
+      '#duel .rb{border-radius:50%!important;width:48px;height:48px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;line-height:1.15;font-size:10.5px!important;background:rgba(10,20,40,var(--ba,.72))!important;border:1px solid rgba(255,255,255,.3)!important}#duel .rb svg{width:20px;height:20px;pointer-events:none}#duel .rb span{pointer-events:none}#duel .rb.dn,#duel .rb.sel{background:rgba(255,180,92,.72)!important;color:#fff!important}#duel button.sel:not(.rb){background:#ffb45c!important;color:#16243c!important}' +
+      '#duel #dFire{width:84px;height:84px;right:calc(var(--r) + 14px);bottom:98px;font-size:14px!important;background:radial-gradient(circle at 40% 30%,rgba(255,196,120,.96),rgba(214,112,44,.94) 74%)!important;border:2px solid #fff1d6!important;color:#16243c!important}#duel #dFire svg{width:32px;height:32px}#duel #dFire.dn{background:#d8702c!important}#duel #dAim{right:calc(var(--r) + 4px);bottom:200px;width:52px;height:52px}#duel #dDuck{right:calc(var(--r) + 10px);bottom:20px;width:52px;height:52px}#duel #dJump{right:calc(var(--r) + 84px);bottom:14px;width:52px;height:52px}#duel #dRel{right:calc(var(--r) + 156px);bottom:14px}#duel #dNade{right:calc(var(--r) + 122px);bottom:80px;width:52px;height:52px}#duel #dUp{right:calc(var(--r) + 14px);bottom:200px;width:56px;height:56px}#duel #dDown{right:calc(var(--r) + 14px);bottom:24px;width:56px;height:56px}' +
+      '#duel #dRun{left:calc(var(--l) + 48px);bottom:150px;width:50px;height:36px;border-radius:10px;opacity:.75;font-size:11px!important;line-height:1.1}#duel #dRun.ready{opacity:1;background:rgba(255,180,92,.72)}#duel #dRun.on{opacity:1;background:#ffb45c!important;color:#16243c!important}' +
+      '#duel #dJoy{left:calc(var(--l) + 14px);bottom:26px;width:118px;height:118px;border-radius:50%;background:rgba(10,20,40,var(--ba,.4));border:1px solid rgba(255,255,255,.3);touch-action:none}#duel #dKnob{position:absolute;left:50%;top:50%;width:50px;height:50px;margin:-25px;border-radius:50%;border:2px solid #fff;background:radial-gradient(circle at 38% 30%,rgba(255,241,214,.95),rgba(214,150,86,.9))}' +
+      '#duel .top{top:max(8px,env(safe-area-inset-top,0px));left:calc(var(--l) + 212px);right:calc(var(--r) + 218px);max-width:460px;margin:0 auto;display:flex;gap:8px;align-items:center}body.forcedLandscape #duel .top{top:8px}#duel .top>div{flex:1;min-width:0;background:rgba(12,22,40,var(--ba,.66));border-radius:8px;padding:3px 9px 6px;font-weight:800;font-size:13px}#duel .top b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#duel .bar{height:8px;border-radius:4px;background:rgba(0,0,0,.55);overflow:hidden}#duel .bar i{display:block;height:100%;width:100%;background:#59c2ff}#duel .bar i.e{background:#ff5a40}' +
+      '#duel #dMap{left:var(--l);top:10px;width:104px;height:104px}#duel .ord{left:calc(var(--l) + 112px);top:12px;display:flex;flex-direction:column;gap:5px}#duel .ord button{min-width:80px;height:30px;padding:0 8px}#duel .rt{right:var(--r);top:10px;display:flex;gap:6px}#duel .rt button{height:38px;padding:0 12px}#duel .off{opacity:.6}#duel .st{left:0;right:0;margin:0 auto;bottom:10px;width:190px;background:rgba(12,22,40,var(--ba,.66));border-radius:8px;padding:3px 10px 7px;font-weight:800;font-size:13px}#duel .st div:first-child{display:flex;justify-content:space-between}#duel .st i{background:#a9c46a}' +
+      '#duel #dRide{left:0;right:0;margin:0 auto;width:max-content;bottom:66px;height:44px;padding:0 20px;background:#ffb45c;color:#16243c;font-size:15px}#duel #dRide.in{left:320px;bottom:10px;font-size:13px;height:40px;padding:0 14px}#duel #dRoof{left:0;right:0;margin:0 auto;width:max-content;bottom:118px;height:40px;padding:0 16px;font-size:14px}#duel #dPick{left:0;right:0;margin:0 auto;width:max-content;bottom:116px;display:flex;gap:6px;align-items:center;background:rgba(12,22,40,.85);border-radius:10px;padding:6px 10px;font-size:14px}#duel #dPick button{width:42px;height:42px;font-size:17px}#duel.ed .pl>*{pointer-events:none}#duel.ed #dMap{background:rgba(12,22,40,.6);border-radius:50%}#duel.ed .pl>[data-u]{pointer-events:auto;outline:2px dashed rgba(255,255,255,.55);outline-offset:3px}#duel.ed .pl>[data-u].pk{outline:3px solid #ffb45c}#duel.ed .pl>[data-u] *{pointer-events:none!important}#duel .ep{position:absolute;z-index:5;left:0;right:0;top:50px;margin:0 auto;width:330px;background:rgba(10,18,34,.95);border:1px solid rgba(255,248,234,.4);border-radius:12px;padding:10px 14px 12px;text-align:center}#duel .ep b{font-size:15px}#duel .ep small{display:block;font-size:13px;margin:0 0 6px;font-weight:600}#duel .ep .ln{display:flex;align-items:center;gap:8px;margin-top:6px;font-weight:800;font-size:14px}#duel .ep .ln span:first-child{flex:1;text-align:right}#duel .ep .ln i{font-style:normal;min-width:52px;text-align:center}#duel .ep .ln button{width:48px;height:38px;font-size:20px}#duel .ep .ft{display:flex;gap:8px;margin-top:10px}#duel .ep .ft button{flex:1;height:38px;padding:0 4px;font-size:13px}#duel .ep .ft .main{background:#ffb45c;color:#16243c}#duel .cr{left:50%;top:50%;width:22px;height:22px;margin:-11px;pointer-events:none;background:linear-gradient(#fff,#fff) 50% 0/2px 7px no-repeat,linear-gradient(#fff,#fff) 50% 100%/2px 7px no-repeat,linear-gradient(#fff,#fff) 0 50%/7px 2px no-repeat,linear-gradient(#fff,#fff) 100% 50%/7px 2px no-repeat;filter:drop-shadow(0 0 1px #000)}#duel .mk{left:50%;top:50%;width:26px;height:26px;margin:-13px;pointer-events:none;opacity:0;transform:rotate(45deg);background:linear-gradient(#ffb45c,#ffb45c) 50% 50%/3px 100% no-repeat,linear-gradient(#ffb45c,#ffb45c) 50% 50%/100% 3px no-repeat}' +
+      '#duel .mk.hd{filter:hue-rotate(-28deg) saturate(2.6);width:34px;height:34px;margin:-17px}#duel .tx{left:50%;transform:translateX(-50%);text-align:center;pointer-events:none;text-shadow:0 2px 5px #000,0 0 2px #000;font-weight:900;width:60%}#duel .red{inset:0;pointer-events:none;opacity:0;box-shadow:inset 0 0 90px 24px #c02a12}#duel .fd{right:var(--r);top:56px;pointer-events:none;font-weight:800;font-size:13px;text-shadow:0 1px 3px #000;text-align:right}' +
+      '#duel .sc{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(10,18,34,.84)}#duel .cd{width:min(92%,460px);max-height:94%;overflow:auto;text-align:center;touch-action:auto}#duel h2{font-size:30px;margin:0;line-height:1.3}#duel p{margin:6px 0 12px;font-weight:600;font-size:15px;line-height:1.6}#duel input{font:700 16px Cairo,system-ui;height:44px;width:220px;max-width:100%;text-align:center;border-radius:10px;border:1px solid rgba(255,248,234,.5);background:rgba(255,248,234,.12);color:#fff8ea}#duel .row{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:10px}#duel .row button{height:46px;padding:0 20px;font-size:15px}#duel .row .main{background:#ffb45c;color:#16243c;border-color:#ffb45c}#duel button:disabled,#duel input:disabled{opacity:.45}#duel .lob{width:min(96%,820px);display:flex;gap:16px;align-items:stretch;text-align:right;padding:10px 0}#duel .maps{flex:1.1;display:grid;grid-template-columns:1fr 1fr;gap:8px;align-content:center}#duel .maps button{position:relative;overflow:hidden;text-align:right;padding:0 0 7px;display:flex;flex-direction:column;border-width:2px;touch-action:pan-y;color:#fff8ea!important;background:rgba(12,22,40,.8)!important}#duel .maps i{display:block;width:100%;aspect-ratio:16/8;background:#2a3a55 center/cover}#duel .maps b{padding:4px 9px 0;font-size:14px}#duel .maps small{padding:0 9px;font-weight:600;font-size:11.5px;line-height:1.5;opacity:.85}#duel .maps button.on{border-color:#ffb45c}#duel .maps button.on b{color:#ffcf8e}#duel .jn{flex:1;display:flex;flex-direction:column;justify-content:center;gap:7px;min-width:0}#duel .jn h2{font-size:22px}#duel .jn p{margin:0;font-size:12.5px;line-height:1.55}#duel .jn label{display:flex;align-items:center;gap:8px;font-weight:800;font-size:13px;white-space:nowrap}#duel .jn input{flex:1;width:auto;min-width:0;height:38px}#duel .jn>.main{height:40px;font-size:14.5px;background:#ffb45c;color:#16243c;border-color:#ffb45c}#duel .lm{color:#ffd9a8;min-height:38px}#duel .lob .row{margin:0;gap:6px;justify-content:flex-start}#duel .lob .row button{height:36px;padding:0 11px;font-size:13px}</style>' +
+      '<div class="pl" data-e="play" hidden><div class="red" data-e="red"></div><div class="cr" data-e="cr"></div><div class="mk" data-e="mark"></div><canvas id="dMap" data-e="map" width="150" height="150"></canvas>' +
+      '<div class="top" data-e="bars"><div><b data-e="me"></b><div class="bar"><i data-e="capme"></i></div></div><div><b data-e="foe"></b><div class="bar"><i class="e" data-e="capfoe"></i></div></div></div>' +
       '<div class="tx" style="top:58px;font-size:16px;color:#ffc98a" data-e="alert"></div><div class="tx" style="top:82px;font-size:15px" data-e="msg"></div><div class="tx" style="top:106px;font-size:14px;color:#ffb3a0" data-e="wait"></div><div class="tx" style="top:30%;font-size:44px" data-e="big"></div><div class="fd" data-e="feed"></div>' +
-      '<div class="ord"><button data-e="follow">اتبعني</button><button data-e="defend">احمِ القاعدة</button><button data-e="attack">هجوم</button></div><div class="rt"><button data-e="jet">اطلب الطائرة</button><button data-e="exit">خروج</button></div>' +
-      '<div class="st"><div><span data-e="hpn"></span><span data-e="ammo"></span></div><div class="bar"><i data-e="hp"></i></div></div><button id="dRide" data-e="ride" hidden></button>' +
-      '<div id="dJoy" data-e="joy"><div id="dKnob" data-e="knob"></div></div><button class="rb" id="dFire" data-e="fire">نار</button><button class="rb" id="dNade" data-e="nade"><span>قنبلة</span></button><button class="rb" id="dRel" data-e="rel">تلقيم</button><button class="rb" id="dAim" data-e="aim">منظار</button><button class="rb" id="dJump" data-e="jump">قفز</button><button class="rb" id="dUp" data-e="up" hidden>فوق</button><button class="rb" id="dDown" data-e="down" hidden>تحت</button></div>' +
-      '<div class="sc" data-e="lobby"><div class="cd"><h2>العب مع أخيك</h2><p>لكل واحد قاعدة وستة جنود وسيارة ومروحية وطائرة. ادخل دائرة علم خصمك واطرد جنوده منها، ومن يسيطر على قاعدة الثاني يفوز.</p><input data-e="name" id="duelName" maxlength="16" placeholder="اكتب اسمك" aria-label="اسمك" autocomplete="off"><p data-e="lmsg" style="min-height:48px;margin:10px 0 0;color:#ffd9a8" role="status"></p><div class="row"><button class="main" data-e="find">ابحث عن أخي</button><button data-e="bot">تدرّب ضد الكمبيوتر</button><button data-e="back">رجوع</button></div></div></div>' +
+      '<div class="ord" data-e="ord"><button data-e="follow">اتبعني</button><button data-e="defend">احمِ القاعدة</button><button data-e="attack">هجوم</button></div><div class="rt" data-e="rt"><button data-e="jet">اطلب الطائرة</button><button data-e="gear" aria-label="تعديل الأزرار" style="width:40px;padding:0;display:flex;align-items:center;justify-content:center"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="pointer-events:none"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.600"/><circle cx="8" cy="17" r="2.600"/></svg></button><button data-e="exit">خروج</button></div>' +
+      '<div class="st" data-e="st"><div><span data-e="hpn"></span><span data-e="ammo"></span></div><div class="bar"><i data-e="hp"></i></div></div><button id="dRide" data-e="ride" hidden></button><button id="dRoof" data-e="roof" hidden></button><div id="dPick" data-e="pick" hidden><b>كم جندي فوق؟</b><button data-n="0">0</button><button data-n="1">1</button><button data-n="2">2</button><button data-n="3">3</button><button data-n="4">4</button><button data-n="5">5</button></div>' +
+      '<div id="dJoy" data-e="joy"><div id="dKnob" data-e="knob"></div></div><button id="dRun" data-e="run">اركض</button>' + rb('dFire','fire','fireBtn','نار') + rb('dNade','nade','grenadeBtn','قنبلة') + rb('dRel','rel','reloadBtn','تلقيم') + rb('dAim','aim','aimBtn','منظار') + rb('dJump','jump','jumpBtn','قفز') + rb('dDuck','duck','','قرفصة') + rb('dUp','up','','فوق') + rb('dDown','down','','تحت') + '</div>' +
+      '<div class="ep" data-e="ep" hidden><b data-e="ename"></b><small>المس أي زر لتعديله وحده، واسحبه لتغيّر مكانه</small><div class="ln"><span>الحجم</span><button data-e="sm">−</button><i data-e="sv"></i><button data-e="sp">+</button></div><div class="ln"><span>شفاف ← غامق</span><button data-e="am">−</button><i data-e="av"></i><button data-e="ap">+</button></div><div class="ft"><button data-e="eall">الكل معاً</button><button data-e="ehel">أزرار المروحية</button><button data-e="erst">الأصلي</button><button class="main" data-e="eok">تم</button></div></div>' +
+      '<div class="sc" data-e="lobby"><div class="cd lob"><div class="maps" role="group" aria-label="اختر الخريطة">' + MAPS.map(function(m, i){ return '<button data-m="' + i + '"><i></i><b>' + m.name + '</b><small>' + m.sub + '</small></button>'; }).join('') + '</div><div class="jn"><h2>واحد ضد واحد</h2><p data-e="rule"></p>' +
+      '<label>اسمك<input data-e="name" id="duelName" maxlength="16" placeholder="اكتب اسمك" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></label><button class="main" data-e="host">افتح لعبتي بهذا الاسم</button>' +
+      '<label>اسم رفيقك<input data-e="pal" id="duelPal" maxlength="16" placeholder="اكتبه بالضبط" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></label><button class="main" data-e="find">ادخل لعبته</button>' +
+      '<p data-e="lmsg" class="lm" role="status"></p><div class="row"><button data-e="stop" hidden>إلغاء</button><button data-e="bot">تدرّب ضد الكمبيوتر</button><button data-e="edit0">عدّل الأزرار</button><button data-e="back">رجوع</button></div></div></div></div>' +
       '<div class="sc" data-e="over" hidden><div class="cd"><h2 data-e="res" style="font-size:42px"></h2><p data-e="res2"></p><div class="row"><button class="main" data-e="again">جولة ثانية</button><button data-e="leave">القائمة الرئيسية</button></div></div></div>';
     $('stage').appendChild(ui); ui.querySelectorAll('[data-e]').forEach(function(n){ el[n.getAttribute('data-e')] = n; });
+    eWire();
     function tap(n, fn){ el[n].addEventListener('pointerdown', function(e){ e.preventDefault(); e.stopPropagation(); fn(); }); }
     function hold(n, k){ el[n].addEventListener('pointerdown', function(e){ e.preventDefault(); e.stopPropagation(); I[k] = true; el[n].classList.add('dn'); try { el[n].setPointerCapture(e.pointerId); } catch(x){} I[k+'x'] = e.clientX; I[k+'y'] = e.clientY; });
       el[n].addEventListener('pointermove', function(e){ if (I[k] && k === 'fire'){ turn(e.clientX-I.firex, e.clientY-I.firey); I.firex = e.clientX; I.firey = e.clientY; } });
       ['pointerup','pointercancel'].forEach(function(t){ el[n].addEventListener(t, function(){ I[k] = false; el[n].classList.remove('dn'); }); }); }
-    hold('fire', 'fire'); hold('up', 'up'); hold('down', 'down'); tap('nade', function(){ if (state === 'play' && !me.units[0].dead) lob(me.ride === 'heli' ? 'rocket' : 'nade'); }); tap('rel', reload); tap('jump', jump); tap('aim', function(){ I.aim = !I.aim; el.aim.classList.toggle('sel', I.aim); }); tap('ride', ride); tap('jet', callJet);
-    ['follow','defend','attack'].forEach(function(o){ tap(o, function(){ order(o); sfx.beep(); say(o === 'follow' ? 'جنودك يمشون معك' : o === 'defend' ? 'جنودك يحمون القاعدة' : 'جنودك يهجمون على قاعدة العدو'); }); });
-    var j = el.joy; function jm(e){ var r = j.getBoundingClientRect(), d = stageDelta(e.clientX-r.left-r.width/2, e.clientY-r.top-r.height/2), l = Math.hypot(d.x, d.y), m = 42; if (l > m){ d.x *= m/l; d.y *= m/l; } I.jx = d.x/m; I.jy = d.y/m; el.knob.style.transform = 'translate(' + d.x + 'px,' + d.y + 'px)'; }
-    j.addEventListener('pointerdown', function(e){ e.preventDefault(); e.stopPropagation(); I.joy = e.pointerId; try { j.setPointerCapture(e.pointerId); } catch(x){} jm(e); }); j.addEventListener('pointermove', function(e){ if (e.pointerId === I.joy) jm(e); }); ['pointerup','pointercancel'].forEach(function(t){ j.addEventListener(t, function(e){ if (e.pointerId !== I.joy) return; I.joy = null; I.jx = I.jy = 0; el.knob.style.transform = ''; }); });
-    var p = el.play; p.addEventListener('pointerdown', function(e){ if (I.look !== null) return; e.preventDefault(); I.look = e.pointerId; I.lx = e.clientX; I.ly = e.clientY; try { p.setPointerCapture(e.pointerId); } catch(x){} if (e.pointerType === 'mouse'){ if (e.button === 2) I.aim = true; else I.fire = true; } });
-    p.addEventListener('pointermove', function(e){ if (e.pointerId !== I.look) return; turn(e.clientX-I.lx, e.clientY-I.ly); I.lx = e.clientX; I.ly = e.clientY; }); ['pointerup','pointercancel'].forEach(function(t){ p.addEventListener(t, function(e){ if (e.pointerId !== I.look) return; I.look = null; if (e.pointerType === 'mouse'){ I.fire = false; if (e.button === 2) I.aim = false; } }); }); p.addEventListener('contextmenu', function(e){ e.preventDefault(); });
-    window.addEventListener('keydown', function(e){ if (!on || (e.target && e.target.tagName === 'INPUT')) return; var k = e.key.toLowerCase(), code = { KeyW:'w', KeyA:'a', KeyS:'s', KeyD:'d', KeyR:'r', KeyG:'g', KeyE:'e', KeyT:'t', KeyC:'c' }[e.code]; k = code || k; e.stopImmediatePropagation(); if (state !== 'play' && state !== 'count') return; if (k === ' ' || k.indexOf('arrow') === 0) e.preventDefault(); if (I.keys[k]) return; I.keys[k] = 1;
-      if (k === ' ') jump(); if (k === 'r') reload(); if (k === 'g' && state === 'play' && me.ride !== 'car' && !me.units[0].dead) lob(me.ride === 'heli' ? 'rocket' : 'nade'); if (k === 'e') ride(); if (k === 't') callJet(); if (k === '1') order('follow'); if (k === '2') order('defend'); if (k === '3') order('attack'); }, true);
-    window.addEventListener('keyup', function(e){ if (!on) return; var code = { KeyW:'w', KeyA:'a', KeyS:'s', KeyD:'d', KeyR:'r', KeyG:'g', KeyE:'e', KeyT:'t', KeyC:'c' }[e.code]; I.keys[code || e.key.toLowerCase()] = 0; }, true); window.addEventListener('blur', function(){ I.keys = {}; I.fire = false; });
+    hold('fire', 'fire'); hold('up', 'up'); hold('down', 'down'); tap('nade', function(){ if (state === 'play' && !me.units[0].dead) lob(me.ride === 'heli' ? 'rocket' : 'nade'); }); tap('rel', reload); tap('jump', jump); tap('aim', function(){ zoom(!I.aim); }); tap('duck', function(){ if (!me.units[0].dead) setDuck(!I.duck); }); tap('run', function(){ if (I.run) stopRun(); else startRun(); }); tap('ride', ride); tap('jet', callJet); tap('roof', function(){ el.pick.hidden = false; el.roof.hidden = true; }); el.pick.addEventListener('pointerdown', function(e){ e.preventDefault(); e.stopPropagation(); var n = e.target.getAttribute && e.target.getAttribute('data-n'); if (n === null || !W.bld) return; n = +n; var got = station(me, W.bld, n); sfx.beep(); el.pick.hidden = true; say(got < n ? 'لا يوجد جنود أكثر، صار فوق ' + got : n === 0 ? 'ينزلون من السطح' : n === 1 ? 'جندي واحد فوق، ويبقى مكانه' : n + ' جنود فوق، ويبقون مكانهم'); });
+    ['follow','defend','attack'].forEach(function(o){ tap(o, function(){ order(o); sfx.beep(); say(o === 'follow' ? 'جنودك يمشون معك' : o === 'defend' ? 'جنودك يحمون القاعدة' : 'جنودك يهجمون، ومن على السطح يبقى مكانه'); }); });
+    var j = el.joy; function jm(e){ var r = j.getBoundingClientRect(), d = stageDelta(e.clientX-r.left-r.width/2, e.clientY-r.top-r.height/2), sc = eGet('joy').s; d.x /= sc; d.y /= sc; var l = Math.hypot(d.x, d.y), m = 40, was = I.ready; I.ready = !me.ride && !me.units[0].dead && d.y < (was ? -56 : -68) && Math.abs(d.x) < 62; if (I.ready && !was){ if (I.aim) zoom(false); if (I.duck) setDuck(false); } if (was !== I.ready || I.run) { I.run = false; runMark(); } if (l > m){ d.x *= m/l; d.y *= m/l; } I.jx = d.x/m; I.jy = d.y/m; el.knob.style.transform = 'translate(' + d.x + 'px,' + d.y + 'px)'; }
+    j.addEventListener('pointerdown', function(e){ e.preventDefault(); e.stopPropagation(); I.joy = e.pointerId; try { j.setPointerCapture(e.pointerId); } catch(x){} jm(e); }); j.addEventListener('pointermove', function(e){ if (e.pointerId === I.joy) jm(e); }); ['pointerup','pointercancel'].forEach(function(t){ j.addEventListener(t, function(e){ if (e.pointerId !== I.joy) return; I.joy = null; if (I.ready && e.type === 'pointerup'){ I.ready = false; I.run = true; I.jx = 0; I.jy = -1; el.knob.style.transform = 'translate(0,-40px)'; runMark(); return; } I.ready = false; runMark(); I.jx = I.jy = 0; el.knob.style.transform = ''; }); });
+    var p = el.play; p.addEventListener('pointerdown', function(e){ if (I.look !== null){ if (I.two === null && e.pointerType === 'touch' && !me.ride){ I.two = { id:e.pointerId, x:e.clientX, y:e.clientY, l:Math.hypot(e.clientX-I.lx, e.clientY-I.ly) }; } return; } e.preventDefault(); I.look = e.pointerId; I.lx = e.clientX; I.ly = e.clientY; try { p.setPointerCapture(e.pointerId); } catch(x){} if (e.pointerType === 'mouse'){ if (e.button === 2) zoom(true); else I.fire = true; } });
+    p.addEventListener('pointermove', function(e){ if (I.two && (e.pointerId === I.two.id || e.pointerId === I.look)){ if (e.pointerId === I.look){ I.lx = e.clientX; I.ly = e.clientY; } else { I.two.x = e.clientX; I.two.y = e.clientY; } var gap = Math.hypot(I.two.x-I.lx, I.two.y-I.ly); if (gap > I.two.l+34){ zoom(true); I.two.l = gap; } else if (gap < I.two.l-34){ zoom(false); I.two.l = gap; } return; } if (e.pointerId !== I.look) return; turn(e.clientX-I.lx, e.clientY-I.ly); I.lx = e.clientX; I.ly = e.clientY; }); ['pointerup','pointercancel'].forEach(function(t){ p.addEventListener(t, function(e){ if (I.two && (e.pointerId === I.two.id || e.pointerId === I.look)) { if (e.pointerId === I.look){ I.look = I.two.id; I.lx = I.two.x; I.ly = I.two.y; } I.two = null; return; } if (e.pointerId !== I.look) return; I.look = null; if (e.pointerType === 'mouse'){ I.fire = false; if (e.button === 2) zoom(false); } }); }); p.addEventListener('contextmenu', function(e){ e.preventDefault(); });
+    window.addEventListener('keydown', function(e){ if (!on || (e.target && e.target.tagName === 'INPUT')) return; var k = e.key.toLowerCase(), code = { KeyW:'w', KeyA:'a', KeyS:'s', KeyD:'d', KeyR:'r', KeyG:'g', KeyE:'e', KeyT:'t', KeyC:'c', KeyV:'v' }[e.code]; k = code || k; e.stopImmediatePropagation(); if ((state !== 'play' && state !== 'count') || E.on) return; if (k === ' ' || k.indexOf('arrow') === 0) e.preventDefault(); if (I.keys[k]) return; I.keys[k] = 1;
+      if (k === ' ') jump(); if (k === 'c' && !me.ride) setDuck(!I.duck); if (k === 'v') zoom(!I.aim); if (k === 'r') reload(); if (k === 'g' && state === 'play' && me.ride !== 'car' && !me.units[0].dead) lob(me.ride === 'heli' ? 'rocket' : 'nade'); if (k === 'e') ride(); if (k === 't') callJet(); if (k === '1') order('follow'); if (k === '2') order('defend'); if (k === '3') order('attack'); }, true);
+    window.addEventListener('keyup', function(e){ if (!on) return; var code = { KeyW:'w', KeyA:'a', KeyS:'s', KeyD:'d', KeyR:'r', KeyG:'g', KeyE:'e', KeyT:'t', KeyC:'c', KeyV:'v' }[e.code]; I.keys[code || e.key.toLowerCase()] = 0; }, true); window.addEventListener('blur', function(){ I.keys = {}; I.fire = false; });
     function named(){ heroName = el.name.value.trim().slice(0,16); $('heroName').value = heroName; updateNameSprite(); }
-    el.find.addEventListener('click', function(){ named(); initAudio(); net.want = true; el.find.disabled = true; if (net.room){ lobby('بانتظار أخيك… قل له أن يفتح الرابط نفسه ويضغط «العب مع أخيك».'); hello(); peers({ peers:net.room.peers() }); } else connect(); });
-    el.bot.addEventListener('click', function(){ named(); initAudio(); quitNet(); var o = COUNTRIES.filter(function(c){ return c !== selectedCountry; }); begin('bot', 0, 'الكمبيوتر', o[Math.floor(Math.random()*o.length)]); });
+    el.host.addEventListener('click', function(){ named(); initAudio(); if (!tidy(heroName)){ lobby('اكتب اسمك أولاً، فهو اسم لعبتك.'); el.name.focus(); return; } connect(true, heroName); });
+    el.find.addEventListener('click', function(){ named(); initAudio(); var n = el.pal.value.trim(); if (!tidy(heroName)){ lobby('اكتب اسمك أولاً.'); el.name.focus(); return; } if (!tidy(n)){ lobby('اكتب اسم رفيقك بالضبط كما كتبه هو.'); el.pal.focus(); return; } if (tidy(n) === tidy(heroName)){ lobby('هذا اسمك أنت. اكتب اسم رفيقك.'); return; } connect(false, n); });
+    el.stop.addEventListener('click', function(){ quitNet(); lobby(''); });
+    ui.querySelectorAll('[data-m]').forEach(function(n){ var i = +n.getAttribute('data-m'); if (MAPDATA.pic) n.firstChild.style.backgroundImage = 'url(' + MAPDATA.pic[i] + ')'; n.addEventListener('click', function(){ pickMap(i); }); });
+    el.bot.addEventListener('click', function(){ named(); initAudio(); quitNet(); var o = COUNTRIES.filter(function(c){ return c !== selectedCountry; }); begin('bot', 0, 'الكمبيوتر', o[Math.floor(Math.random()*o.length)], mapPick); });
     el.back.addEventListener('click', close); el.leave.addEventListener('click', close); el.exit.addEventListener('click', close); el.exit.addEventListener('pointerdown', function(e){ e.stopPropagation(); });
     el.again.addEventListener('click', function(){ if (vs === 'bot'){ begin('bot', me.side, foe.name, foe.country); return; } net.round++; net.again = true; el.again.disabled = true; el.again.textContent = 'بانتظار ' + foe.name; hello(); peers({ peers:net.room ? net.room.peers() : [] }); });
   }
-  function turn(dx, dy){ var d = stageDelta(dx, dy), k = 0.0056*(UI.sens||1)*(I.aim ? 0.5 : 1); C.yaw -= d.x*k; C.pitch = clamp(C.pitch + d.y*k*0.8, -0.95, 1.1); }
-  function quitNet(){ net.want = false; net.op = null; net.round = 0; net.again = false; el.find.disabled = false; if (net.room) net.room.presence({ duel:null, g:null }).catch(function(){}); }
+  function turn(dx, dy){ var d = stageDelta(dx, dy), k = (I.aim ? 0.00185*(UI.sensAim||1) : 0.0052)*(UI.sens||1); C.yaw -= d.x*k; C.pitch = clamp(C.pitch + d.y*k*0.82, -0.95, 1.1); }
+  function quitNet(){ net.want = false; net.op = null; net.round = 0; net.again = false; net.host = false; net.tk = null; var r = net.room; net.room = null; if (typeof net.un === 'function') try { net.un(); } catch(e){} net.un = null; if (r){ try { Promise.resolve(r.presence({ duel:null, g:null })).catch(function(){}); } catch(e){} setTimeout(function(){ try { r.leave(); } catch(e){} }, 250); } if (ui) joining(false); }
+  var mapPick = 1, loadT = 0;
+  function rule(){ el.rule.textContent = MAPS[mapPick].mid ? 'لكل واحد 100 جندي وسيارة ومروحية. احتل القاعدة الوسطى واثبت فيها حتى يصل شريطك إلى 100%.' : 'لكل واحد قاعدة و100 جندي وسيارة ومروحية. اقضِ على جنود خصمك، ثم قف في دائرة علمه لتسيطر على قاعدته.'; ui.querySelectorAll('[data-m]').forEach(function(n){ var y = +n.getAttribute('data-m') === mapPick; n.classList.toggle('on', y); n.setAttribute('aria-pressed', y); }); }
+  function pickMap(i){ mapPick = i; try { localStorage.setItem('baseraid_duel_map', i); } catch(e){} rule(); if (mapNow === i) return; lobby('جارٍ تحضير الخريطة…'); clearTimeout(loadT); loadT = setTimeout(function(){ if (!on || state !== 'lobby') return; loadMap(mapPick); last = performance.now(); lobby(''); }, 60); }
   function open(){
-    if (!ui) makeUI(); initAudio(); tryLandscape(); if (!DS) buildWorld();
-    show('homeScreen', false); on = true; state = 'lobby'; ui.hidden = false; el.name.value = heroName || ''; lobby(''); el.find.disabled = false; show2('lobby', true); show2('play', false); show2('over', false);
+    if (!window.MAPDATA){ if (open.busy) return; open.busy = true; var b = $('hDuel'), tx = b.textContent, s = document.createElement('script'); b.textContent = 'جارٍ التحميل…'; s.src = 'data/maps.js'; s.onload = function(){ open.busy = false; b.textContent = tx; open(); }; s.onerror = function(){ open.busy = false; s.remove(); b.textContent = 'تعذّر التحميل، جرّب ثانية'; }; document.head.appendChild(s); return; }
+    if (!DS){ try { mapPick = Math.round(num(localStorage.getItem('baseraid_duel_map') === null ? 1 : localStorage.getItem('baseraid_duel_map'), 0, MAPS.length-1)); } catch(e){} }
+    if (!ui) makeUI(); initAudio(); tryLandscape(); loadMap(mapPick); rule();
+    show('homeScreen', false); on = true; state = 'lobby'; ui.hidden = false; if (E.on) eClose(); el.name.value = heroName || ''; lobby(''); joining(false); show2('lobby', true); show2('play', false); show2('over', false);
     particles.concat(tracers).forEach(function(p){ p.life = 0; p.mesh.visible = false; DS.add(p.mesh); }); last = performance.now(); dcam.aspect = viewW/viewH; dcam.updateProjectionMatrix(); dcam.position.set(30, 16, 70);
   }
-  function close(){ quitNet(); clearMatch(); on = false; state = 'off'; I.fire = I.aim = false; ui.hidden = true; particles.concat(tracers).forEach(function(p){ p.life = 0; p.mesh.visible = false; scene.add(p.mesh); }); openHome(); }
+  function close(){ if (E.on) eClose(); quitNet(); clearMatch(); if (mid.g){ DS.remove(mid.g); mid.g = null; } on = false; state = 'off'; I.fire = I.aim = I.duck = I.run = I.ready = false; V.show = false; vm.visible = false; ui.hidden = true; particles.concat(tracers).forEach(function(p){ p.life = 0; p.mesh.visible = false; scene.add(p.mesh); }); openHome(); }
   function frameD(ts){
     var dt = Math.min(0.05, Math.max(0.001, (ts-last)/1000)); last = ts;
-    if (me) step(dt); else { tNow += dt; dcam.position.set(Math.sin(tNow*0.05)*34, 17, 30+Math.cos(tNow*0.05)*34); dcam.lookAt(0, 2, 30); dsun.target.position.set(0,0,30); dsun.position.set(50,85,58); if (dcam.aspect !== viewW/viewH){ dcam.aspect = viewW/viewH; dcam.updateProjectionMatrix(); } }
+    if (me && !(E.on && vs === 'bot')) step(dt); else if (!me) { tNow += dt; dcam.position.set(Math.sin(tNow*0.05)*34, 17, 30+Math.cos(tNow*0.05)*34); dcam.lookAt(0, 2, 30); dsun.target.position.set(0,0,30); dsun.position.set(50,85,58); if (dcam.aspect !== viewW/viewH){ dcam.aspect = viewW/viewH; dcam.updateProjectionMatrix(); } }
     if (net.want) send();
     renderer.shadowMap.needsUpdate = true; pace += dt; if (++paceN >= 90){ if (pace/paceN > 0.0215 && pace/paceN < 0.2) slow = true; pace = paceN = 0; }
-    renderer.render(DS, dcam);
+    cullTurf(); renderer.render(DS, dcam);
+    if (me && V.show){ renderer.autoClear = false; renderer.clearDepth(); renderer.render(vmScene, vmCam); renderer.autoClear = true; }
   }
-  return { open:open, frame:frameD, active:function(){ return on; }, slow:function(){ return slow; }, dbg:function(){ return { state:state, me:me, foe:foe, net:net, I:I, C:C, W:W, ride:ride, lob:lob, order:order, callJet:callJet, boxes:boxes, wallHit:wallHit, DS:DS }; } };
+  return { open:open, frame:frameD, active:function(){ return on; }, slow:function(){ return slow; }, shot:function(){ ui.style.display = 'none'; cullTurf(); renderer.shadowMap.needsUpdate = true; renderer.render(DS, dcam); }, info:function(){ var r = renderer.info.render; return r.calls + ' draws ' + r.triangles + ' tris'; }, dbg:function(){ return { state:state, me:me, foe:foe, net:net, I:I, C:C, W:W, E:E, station:station, onRoof:onRoof, BLD:BLD, MAPS:MAPS, M:M, mid:mid, loadMap:loadMap, blocked:blocked, field:field, WG:WG, dcam:dcam, code:code, zoom:zoom, setDuck:setDuck, startRun:startRun, ride:ride, lob:lob, order:order, callJet:callJet, boxes:boxes, wallHit:wallHit, DS:DS }; } };
 })();
 (function(){
-  var b = document.createElement('button'); b.type = 'button'; b.id = 'hDuel'; b.textContent = 'العب مع أخيك'; b.className = 'hmStart';
+  var b = document.createElement('button'); b.type = 'button'; b.id = 'hDuel'; b.textContent = 'واحد ضد واحد'; b.className = 'hmStart';
   b.style.cssText = 'background:#ffb45c;padding:9px 14px'; $('hPlay').style.padding = '9px 14px'; $('hCont').style.padding = '7px 4px'; $('hPlay').parentNode.style.gap = '6px'; $('hPlay').style.fontSize = b.style.fontSize = '14.5px'; $('hPlay').parentNode.insertBefore(b, $('hPlay').nextSibling);
   b.addEventListener('click', function(){ DUEL.open(); });
-  if (location.hostname === 'localhost'){ window.__duel = DUEL; window.__camp = function(){ return { player:player, cam:cam, input:input, G:G, camera:camera, scene:scene, allies:allies, enemies:enemies, vehicles:vehicles, endCine:endCine, arms:arms, switchGun:switchGun, GUNS:GUNS, RTS:RTS }; }; }
+  if (location.hostname === 'localhost'){ window.__duel = DUEL; window.__camp = function(){ return { player:player, cam:cam, input:input, G:G, camera:camera, scene:scene, allies:allies, enemies:enemies, vehicles:vehicles, endCine:endCine, arms:arms, switchGun:switchGun, GUNS:GUNS, RTS:RTS, shot:function(s, k){ renderer.render(s, k); }, skin:function(){ var a = (headKit.headless ? headKit.headless() : realAssets()); return a; }, THREE:THREE, look:LOOK, apply:function(L){ applyLook(player.s, L, true); } }; }; }
 })();
 updateHUD();
 requestAnimationFrame(frame);
