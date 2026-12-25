@@ -1,0 +1,41 @@
+إثبات تراخيص شخصيات اللاعب في لعبة Base Raid 3D
+================================================
+المصدر: Adobe Mixamo - https://www.mixamo.com
+تاريخ التنزيل: 25 ديسمبر 2026 (من حساب صاحب اللعبة)
+
+الترخيص (نفسه للشخصيات الأربع): شروط Adobe Mixamo
+- مسموح مجاناً وبدون رسوم في المشاريع الشخصية والتجارية، ومنها ألعاب الفيديو:
+  https://helpx.adobe.com/creative-cloud/faq/mixamo-faq.html
+- ذكر المصدر اختياري، وتوزيع ملفات الشخصيات والحركات الأصلية ممنوع:
+  https://community.adobe.com/questions-696/mixamo-faq-licensing-royalties-ownership-eula-and-tos-589400
+- الشروط لا تذكر الإعلانات بالاسم، ولا ألعاب المتصفح بالاسم.
+التزامنا: ملفات FBX الأصلية ليست داخل اللعبة. الموجود نسخة محوّلة ومخففة لهذه اللعبة فقط.
+
+1) جندي
+   الاسم الأصلي: Steve
+   الرابط: https://www.mixamo.com/#/?page=1&query=Steve&type=Character
+   الترخيص: Adobe Mixamo (حسب الشروط أعلاه)
+   تاريخ التنزيل: 25 ديسمبر 2026
+   بصمة الملف الأصلي (SHA-256): c0c0a22d098a214f77373456008f608f407bc4818d3fd1119fbf31c1b5f27c7f
+
+2) قائد
+   الاسم الأصلي: Alex
+   الرابط: https://www.mixamo.com/#/?page=1&query=Alex&type=Character
+   الترخيص: Adobe Mixamo (حسب الشروط أعلاه)
+   تاريخ التنزيل: 25 ديسمبر 2026
+   بصمة الملف الأصلي (SHA-256): 89b32c9e41378d79045285343d3c4df59339569d341d53540fe4927d5e75815d
+
+3) مدني
+   الاسم الأصلي: Brian
+   الرابط: https://www.mixamo.com/#/?page=1&query=Brian&type=Character
+   الترخيص: Adobe Mixamo (حسب الشروط أعلاه)
+   تاريخ التنزيل: 25 ديسمبر 2026
+   بصمة الملف الأصلي (SHA-256): 97c4ac6d467345e4a4de7774242d11ec1a3365ff64776bb21ff130e0d68a9379
+
+4) بنت
+   الاسم الأصلي: Kate
+   الرابط: https://www.mixamo.com/#/?page=1&query=Kate&type=Character
+   الترخيص: Adobe Mixamo (حسب الشروط أعلاه)
+   تاريخ التنزيل: 25 ديسمبر 2026
+   بصمة الملف الأصلي (SHA-256): 587e24ac6bcd3846b83466c8072dbf9513cea5615717d8105351b96e8bd29d48
+
