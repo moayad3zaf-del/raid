@@ -15790,7 +15790,7 @@ function applySave(data){
   selectedCountry = countryByCode(data.country);
   heroGirl = !!data.girl;
   setLook(data.look); saveLook();
-  heroName = String(data.name || '').slice(0, 16);
+  heroName = keptName() || String(data.name || '').slice(0, 16); keepName(heroName);
   $('heroName').value = heroName;
   $('heroBoy').classList.toggle('sel', !heroGirl);
   $('heroGirl').classList.toggle('sel', heroGirl);
@@ -16331,7 +16331,7 @@ function setHeroGirl(girl){
 $('heroBoy').addEventListener('click', function(){ setHeroGirl(false); });
 $('heroGirl').addEventListener('click', function(){ setHeroGirl(true); });
 $('heroName').addEventListener('input', function(){
-  heroName = this.value.trim().slice(0, 16);
+  heroName = this.value.trim().slice(0, 16); keepName(heroName);
   updateNameSprite();
   drawCastleSign();
   updateHUD();
@@ -17239,6 +17239,10 @@ var EN = {"ابدأ اللعب": "Play", "تابع اللعبة": "Continue", "�
 var UI = { sens:1, size:1, lang:'ar', items:{} };
 try { var u0 = JSON.parse(localStorage.getItem('baseraid_ui')); if (u0) for (var uk in u0) UI[uk] = u0[uk]; } catch(e){}
 try { var s0 = JSON.parse(localStorage.getItem('baseraid_save')); if (s0 && s0.v >= 1){ savedGame = s0; updateContinueBtn(); } } catch(e){}
+function keepName(n){ try { if (n) localStorage.setItem('br_name', n); else localStorage.removeItem('br_name'); } catch(e){} }
+function keptName(){ try { return String(localStorage.getItem('br_name') || '').slice(0, 16); } catch(e){ return ''; } }
+heroName = keptName() || String((savedGame && savedGame.name) || '').slice(0, 16);
+if (heroName){ keepName(heroName); $('heroName').value = heroName; updateNameSprite(); }
 function saveUI(){ try { localStorage.setItem('baseraid_ui', JSON.stringify(UI)); } catch(e){} }
 var EDIT_IDS = { joyBase:'عصا الحركة', fireBtn:'نار', jumpBtn:'قفز', grenadeBtn:'قنبلة', aimBtn:'منظار', reloadBtn:'تلقيم', mapBtn:'خريطة', orders:'قائمة الأوامر', tab_soldier:'أيقونة الجنود', tab_car:'أيقونة السيارات', tab_air:'أيقونة الطيران', stBox:'الصحة والطلقات', runBtn:'اركض', ordCol:'أوامر الجنود', radarWrap:'الخريطة', pauseBtn:'إيقاف مؤقت', muteBtn:'الصوت', repairBtn:'إصلاح', buildBtn:'بناء', castlePlate:'عدد المدن', armyPlate:'عدد الجيش', resPlate:'الموارد', statPlate:'معلومات المرحلة' };
 var LAYOUT_V = 3, BASE_SCALE = {};
@@ -17719,7 +17723,9 @@ rebuildPlayer();
 function homeFit(){
   var s = $('homeScreen'), w = s.clientWidth, h = s.clientHeight; if (!w || !h) return;
   var k = Math.min(w/844, h/390), m = s.querySelector('.hm');
-  m.style.width = (w/k) + 'px'; m.style.height = (h/k) + 'px'; m.style.transform = 'scale(' + k + ')';
+  /* clear of the camera at either end */
+  var pr = $('edgeProbe') || $('stage').appendChild(Object.assign(document.createElement('div'), { id:'edgeProbe' })), cs = getComputedStyle(pr), a = Math.max(0, (parseFloat(cs.paddingLeft) || 0) - 20), b = Math.max(0, (parseFloat(cs.paddingRight) || 0) - 20); k = Math.min((w - a - b)/844, h/390);
+  m.style.left = a + 'px'; m.style.width = ((w - a - b)/k) + 'px'; m.style.height = (h/k) + 'px'; m.style.transform = 'scale(' + k + ')';
 }
 function homeInfo(){
   $('hmPlace').textContent = (selectedCountry && selectedCountry.name) || '';
@@ -21357,7 +21363,8 @@ var DUEL = (function(){
     window.addEventListener('keydown', function(e){ if (!on || (e.target && e.target.tagName === 'INPUT')) return; var k = e.key.toLowerCase(), code = { KeyW:'w', KeyA:'a', KeyS:'s', KeyD:'d', KeyR:'r', KeyG:'g', KeyE:'e', KeyT:'t', KeyC:'c', KeyV:'v' }[e.code]; k = code || k; e.stopImmediatePropagation(); if ((state !== 'play' && state !== 'count') || E.on) return; if (k === ' ' || k.indexOf('arrow') === 0) e.preventDefault(); if (I.keys[k]) return; I.keys[k] = 1;
       if (k === ' ') jump(); if (k === 'c' && !me.ride) setDuck(!I.duck); if (k === 'v') zoom(!I.aim); if (k === 'r') reload(); if (k === 'g' && !e.repeat) lobPress(); if (k === 'e') ride(); if (k === 't') callJet(); if (k === '1') order('follow'); if (k === '2') order('defend'); if (k === '3') order('attack'); }, true);
     window.addEventListener('keyup', function(e){ if (!on) return; var code = { KeyW:'w', KeyA:'a', KeyS:'s', KeyD:'d', KeyR:'r', KeyG:'g', KeyE:'e', KeyT:'t', KeyC:'c', KeyV:'v' }[e.code]; I.keys[code || e.key.toLowerCase()] = 0; if ((code || e.key.toLowerCase()) === 'g') lobRelease(true); }, true); window.addEventListener('blur', function(){ I.keys = {}; I.fire = false; });
-    function named(){ heroName = el.name.value.trim().slice(0,16); $('heroName').value = heroName; updateNameSprite(); }
+    el.name.addEventListener('input', function(){ var n = el.name.value.trim().slice(0,16); if (n) keepName(n); });
+    function named(){ heroName = el.name.value.trim().slice(0,16); if (heroName) keepName(heroName); $('heroName').value = heroName; updateNameSprite(); }
     el.host.addEventListener('click', function(){ named(); initAudio(); if (!tidy(heroName)){ lobby('اكتب اسمك أولاً، فهو اسم لعبتك.'); el.name.focus(); return; } connect(true, heroName); });
     el.find.addEventListener('click', function(){ named(); initAudio(); var n = el.pal.value.trim(); if (!tidy(heroName)){ lobby('اكتب اسمك أولاً.'); el.name.focus(); return; } if (!tidy(n)){ lobby('اكتب اسم رفيقك بالضبط كما كتبه هو.'); el.pal.focus(); return; } if (tidy(n) === tidy(heroName)){ lobby('هذا اسمك أنت. اكتب اسم رفيقك.'); return; } connect(false, n); });
     [['ask1',0],['ask2',1],['ask0',-1]].forEach(function(q){ tap(q[0], function(){ answer(q[1]); }); });
@@ -21419,6 +21426,38 @@ var DUEL = (function(){
   applyLayout();
 })();
 /* ================= keep the game on the phone ================= */
+
+/* ---- pages drawn for a 390-high screen shrink on a shorter one, and further if anything would still be cut ---- */
+(function(){
+  var st = document.createElement('style');
+  st.textContent = 'html{-webkit-text-size-adjust:100%;text-size-adjust:100%}#edgeProbe{position:absolute;left:0;top:0;width:0;height:0;visibility:hidden;padding:0 env(safe-area-inset-right,0px) 0 env(safe-area-inset-left,0px)}body.forcedLandscape #edgeProbe{padding:0 env(safe-area-inset-bottom,0px) 0 env(safe-area-inset-top,0px)}' +
+    'html body .fitP input:not([type=range]){font-size:calc(16px / var(--fz,1))!important}#duel .sc{padding:0 max(36px,var(--r)) 0 max(36px,var(--l))}.overlay.fitP>.card{max-height:94%!important}#duel .lob{width:min(100%,820px)}#duel .maps button{min-height:min-content}#duel .jn{justify-content:safe center}#duel .jn>*{flex-shrink:0}';
+  document.head.appendChild(st);
+  var pages = ['ctlScreen','setScreen','instScreen','heroScreen','pauseOverlay','endOverlay','buildOverlay','mapOverlay','choiceOverlay'].map($).filter(Boolean);
+  function all(){ return pages.concat(Array.prototype.slice.call(document.querySelectorAll('#duel .sc'))); }
+  /* these lists are meant to be scrolled */
+  var LIST = '.panes,.panes *,.sBody,.sBody *,#flagGrid,#flagGrid *,#cityBody,#cityBody *,#optSquadSub';
+  function over(p){
+    var list = [p].concat(Array.prototype.slice.call(p.querySelectorAll('*')));
+    var j = p.querySelector('.jn'); if (j){ var r = j.lastElementChild.getBoundingClientRect(), f = j.firstElementChild.getBoundingClientRect(), c = j.parentNode.getBoundingClientRect(); if (forcedLandscape ? r.left < c.left + 3 || f.right > c.right - 3 : r.bottom > c.bottom - 3 || f.top < c.top + 3) return true; }
+    return list.some(function(e){ if (e.clientHeight < 20 || e.matches(LIST) || e.scrollHeight <= e.clientHeight + 2) return false; var o = getComputedStyle(e).overflowY; return o !== 'visible'; });
+  }
+  function fit(p){
+    if (!p.offsetWidth) return;
+    p.classList.add('fitP'); var z = Math.min(1, viewH/390, viewW/700), n = 0;
+    function put(){ p.style.zoom = z; p.style.setProperty('--fz', z); } z = Math.max(0.55, z); put();
+    while (n++ < 12 && z > 0.55 && over(p)){ z = Math.max(0.55, z - 0.035); put(); }
+  }
+  function fitAll(){ all().forEach(fit); }
+  var t = 0; function soon(){ clearTimeout(t); t = setTimeout(fitAll, 0); setTimeout(fitAll, 260); }
+  var ob = new MutationObserver(function(m){ if (m.some(function(x){ return x.target.classList && !x.target.classList.contains('fitP') || x.attributeName === 'hidden' || (x.oldValue || '').indexOf('hidden') >= 0; })) soon(); });
+  pages.forEach(function(p){ ob.observe(p, { attributes:true, attributeOldValue:true, attributeFilter:['class','hidden'] }); });
+  $('hDuel').addEventListener('click', function(){ setTimeout(function(){ document.querySelectorAll('#duel .sc').forEach(function(p){ if (!p._fo){ p._fo = 1; ob.observe(p, { attributes:true, attributeOldValue:true, attributeFilter:['class','hidden'] }); } }); fitAll(); }, 0); soon(); });
+  window.addEventListener('resize', soon); window.addEventListener('orientationchange', function(){ setTimeout(soon, 120); });
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(soon);
+  /* asks the phone not to clear the name, the button places and the saved game by itself */
+  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function(){}); } catch(e){}
+})();
 (function(){
   var st = document.createElement('style'); st.textContent = '#homeScreen .hm #hInst{display:flex;align-items:center;gap:6px;margin-top:9px;padding:6px 12px;font-weight:800;font-size:13px;border:1px solid rgba(255,255,255,.65);background:rgba(12,24,46,.55)}#homeScreen .hm #hInst[hidden]{display:none}#hInst svg{flex:none;pointer-events:none}#instScreen{position:fixed;inset:0;z-index:74;display:flex;flex-direction:column;gap:8px;direction:rtl;padding:12px max(18px,env(safe-area-inset-right,0px)) 10px max(18px,env(safe-area-inset-left,0px));background:#0e1a30;color:#fff8ea;font:600 14px/1.65 Cairo,system-ui;overflow:auto;touch-action:pan-y}body.forcedLandscape #instScreen{padding:12px max(18px,env(safe-area-inset-bottom,0px)) 10px max(18px,env(safe-area-inset-top,0px));touch-action:pan-x}#instScreen.hidden,#instScreen [hidden]{display:none!important}#instScreen .iHead{display:flex;justify-content:space-between;align-items:center}#instScreen .iHead b{font-size:21px;font-weight:900}#instScreen button{font:800 14px Cairo,system-ui;color:#fff8ea;background:rgba(255,248,234,.1);border:1px solid rgba(255,248,234,.45);border-radius:10px;height:40px;padding:0 16px;touch-action:manipulation}#instLink{display:flex;align-items:center;gap:10px;flex-wrap:wrap}#instLink b{color:#ffcf8e;user-select:text;-webkit-user-select:text}#instScreen .iCols{display:flex;gap:12px;align-items:stretch}#instScreen section{flex:1;min-width:0;background:rgba(255,248,234,.07);border:1px solid rgba(255,248,234,.2);border-radius:12px;padding:9px 14px}#instScreen section.mine{border:2px solid #ffb45c;order:-1}#instScreen h3{margin:0 0 3px;font:900 16px Cairo,system-ui;color:#ffcf8e}#instScreen ol{margin:0;padding:0 20px 0 0}#instScreen li b{color:#fff}#instScreen li svg{vertical-align:-3px}#instScreen p{margin:5px 0 0;font-size:12.5px;opacity:.9}#instScreen small{font-size:12px;opacity:.85}#instScreen #instNow{width:100%;margin:2px 0 6px;background:#ffb45c;color:#16243c;border-color:#ffb45c}'; document.head.appendChild(st);
   var ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1), droid = /Android/.test(ua);
